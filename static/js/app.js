@@ -850,6 +850,11 @@ async function openMangaDetail(id, showModal = true) {
         // Render chapter list
         renderModalChapterList();
 
+        // Speculatively pre-fetch chapter 1 JSON (and trigger Render image prewarm!) while user views modal
+        if (showModal && state.chapters.length > 0) {
+            prefetchChapterJson(state.currentSource, state.chapters[0].id);
+        }
+
     } catch (err) {
         console.error('Failed to load manga detail:', err);
         document.getElementById('modalTitle').textContent = 'เกิดข้อผิดพลาดในการโหลดข้อมูล';
@@ -1036,9 +1041,33 @@ async function openChapterByIndex(index, forceReload = false) {
     }
 }
 
+function prefetchChapterJson(source, chapterId) {
+    if (!source || !chapterId) return;
+    const chCacheKey = `chapter:${source}:${chapterId}`;
+    if (clientCache.has(chCacheKey)) return;
+
+    fetch(`/api/${source}/chapter/${encodeURIComponent(chapterId)}`)
+        .then(res => (res.ok ? res.json() : null))
+        .then(data => {
+            if (data && data.images?.length > 0) {
+                clientCache.set(chCacheKey, { time: Date.now(), data });
+            }
+        })
+        .catch(() => {});
+}
+
+function isSlowConnectionHint() {
+    const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (!conn) return false;
+    if (conn.saveData) return true;
+    if (conn.effectiveType && ['slow-2g', '2g', '3g'].includes(conn.effectiveType)) return true;
+    if (typeof conn.downlink === 'number' && conn.downlink > 0 && conn.downlink < 2.5) return true;
+    return false;
+}
+
 /**
  * Render images applying the 100% Zero-Seam 4-Tier formula with
- * Ordered Priority Lookahead Queue (prevents 100+ concurrent image starvation!)
+ * Page-1-Solo Fast-Start + Network-Aware Adaptive Lookahead Queue
  */
 function renderReaderImages(images, sessionId = state.readerSessionId) {
     const container = document.getElementById('readerImagesContainer');
@@ -1047,7 +1076,12 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
     document.getElementById('readerPageCounter').textContent = `1 / ${totalPages}`;
 
     const pages = [];
-    const MAX_CONCURRENT = 3;
+    // Phase 1: Start Page 1 SOLO (concurrency = 1) so slow connections paint Page 1 in ~1/3rd the time!
+    let maxConcurrent = 1;
+    let isSlowMode = isSlowConnectionHint();
+    let p1Settled = false;
+    let p1StartTime = 0;
+    let nextChapterPrefetched = false;
     let activeCount = 0;
     let currentFocusIdx = 0;
 
@@ -1061,9 +1095,9 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
         wrapper.dataset.idx = i;
 
         const placeholder = document.createElement('div');
-        placeholder.className = 'page-placeholder text-xs text-gray-500 flex flex-col items-center gap-2 py-12 select-none';
+        placeholder.className = 'page-placeholder text-xs text-zinc-400 flex flex-col items-center gap-2 py-12 select-none';
         placeholder.innerHTML = `
-            <i class="fa-solid fa-circle-notch fa-spin text-sky-400 text-lg"></i>
+            <i class="fa-solid fa-circle-notch fa-spin text-accent text-lg"></i>
             <span>กำลังโหลดหน้า ${i + 1} / ${totalPages}</span>
         `;
         wrapper.appendChild(placeholder);
@@ -1108,7 +1142,7 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
             targetSrc: initialSrc,
             rawSrc: baseSrc,
             isDirect,
-            inView: i < 3,
+            inView: i < 2,
             status: 'idle' // 'idle' | 'loading' | 'done' | 'error'
         });
     });
@@ -1121,18 +1155,25 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
         const inViewAny = pages.find(p => p.status === 'idle' && p.inView);
         if (inViewAny) return inViewAny;
 
-        // 2. Otherwise preload sequentially ahead of reading position
-        const forward = pages.find(p => p.status === 'idle' && p.idx >= currentFocusIdx);
+        // 2. Sliding lookahead buffer: on slow networks, cap background prefetch to +8 pages ahead to save data/bandwidth
+        const lookaheadLimit = isSlowMode ? currentFocusIdx + 8 : pages.length - 1;
+        const forward = pages.find(p => p.status === 'idle' && p.idx >= currentFocusIdx && p.idx <= lookaheadLimit);
         if (forward) return forward;
 
-        // 3. Finally backfill any earlier skipped pages
-        return pages.find(p => p.status === 'idle') || null;
+        // 3. Backfill earlier skipped pages only on fast mode or within tight window
+        if (!isSlowMode) {
+            return pages.find(p => p.status === 'idle') || null;
+        }
+        return null;
     }
 
     function loadPage(page) {
         if (state.readerSessionId !== sessionId || page.status !== 'idle') return;
         page.status = 'loading';
         activeCount++;
+        if (page.idx === 0 && !p1Settled) {
+            p1StartTime = performance.now();
+        }
 
         let settled = false;
         const finishSlot = (ok) => {
@@ -1142,6 +1183,12 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
             page.status = ok ? 'done' : 'error';
             if (ok) {
                 page.wrapper.classList.add('img-loaded');
+            }
+            if (page.idx === 0 && !p1Settled) {
+                p1Settled = true;
+                const p1Elapsed = performance.now() - p1StartTime;
+                if (p1Elapsed > 1200) isSlowMode = true;
+                maxConcurrent = isSlowMode ? 2 : 3;
             }
             if (state.readerSessionId === sessionId) {
                 pumpQueue();
@@ -1160,7 +1207,6 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
                 setTimeout(() => {
                     if (state.readerSessionId !== sessionId) return;
                     if (page.isDirect) {
-                        // Retry direct CDN without bogus proxy (Render datacenter IP gets 403 on Miku)
                         page.img.src = page.rawSrc;
                     } else {
                         page.img.src = `/api/proxy-image?url=${encodeURIComponent(page.rawSrc)}&source=${state.currentSource}&_r=1`;
@@ -1171,7 +1217,7 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
             page.placeholder.innerHTML = `
                 <i class="fa-solid fa-image text-2xl text-amber-400"></i>
                 <span>โหลดหน้า ${page.idx + 1} ไม่สำเร็จ</span>
-                <button type="button" class="mt-1 px-3 py-1 rounded-lg bg-wt-card border border-wt-border text-white hover:bg-wt-hover">
+                <button type="button" class="mt-1 px-3 py-1 rounded-lg bg-wt-card border border-wt-border text-white hover:bg-wt-hover cursor-pointer">
                     <i class="fa-solid fa-rotate-right mr-1"></i> โหลดใหม่
                 </button>
             `;
@@ -1181,7 +1227,7 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
                     page.status = 'idle';
                     page.img.dataset.retryCount = '0';
                     page.placeholder.innerHTML = `
-                        <i class="fa-solid fa-circle-notch fa-spin text-sky-400 text-lg"></i>
+                        <i class="fa-solid fa-circle-notch fa-spin text-accent text-lg"></i>
                         <span>กำลังโหลดหน้า ${page.idx + 1} / ${totalPages}</span>
                     `;
                     pumpQueue();
@@ -1208,7 +1254,7 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
 
     function pumpQueue() {
         if (state.readerSessionId !== sessionId) return;
-        while (activeCount < MAX_CONCURRENT) {
+        while (activeCount < maxConcurrent) {
             const next = pickNextPage();
             if (!next) break;
             loadPage(next);
@@ -1232,7 +1278,7 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
         if (bumped) pumpQueue();
     }, {
         root: readerView,
-        rootMargin: '1800px 0px 1800px 0px',
+        rootMargin: '1500px 0px 1500px 0px',
         threshold: 0
     });
 
@@ -1246,10 +1292,14 @@ function renderReaderImages(images, sessionId = state.readerSessionId) {
     updateReaderNavButtons();
     setupIntersectionObserver(totalPages, (visibleIdx) => {
         currentFocusIdx = visibleIdx;
+        if (!nextChapterPrefetched && visibleIdx >= totalPages - 3 && state.chapters[state.currentChapterIndex + 1]) {
+            nextChapterPrefetched = true;
+            prefetchChapterJson(state.currentSource, state.chapters[state.currentChapterIndex + 1].id);
+        }
         pumpQueue();
     });
 
-    // Kick off first 3 pages immediately
+    // Kick off Page 1 solo immediately
     pumpQueue();
 }
 
