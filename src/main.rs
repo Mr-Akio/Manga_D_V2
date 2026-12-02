@@ -63,46 +63,46 @@ async fn api_health() -> impl IntoResponse {
     }))
 }
 
-// ================= MIKU HANDLERS =================
+// ================= SHARED CACHE HELPER =================
 
-async fn miku_latest(Query(pq): Query<PageQuery>) -> Result<Json<models::CatalogResponse>, StatusCode> {
-    let page = pq.page.unwrap_or(1).max(1);
-    let cache_key = format!("miku:latest:{}", page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
+async fn cached_json<T, F, Fut>(cache_key: &str, fetch: F) -> Result<Json<T>, StatusCode>
+where
+    T: serde::Serialize + serde::de::DeserializeOwned,
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, String>>,
+{
+    if let Some(cached_str) = cache::get_cached(cache_key).await {
+        if let Ok(res) = serde_json::from_str::<T>(&cached_str) {
             return Ok(Json(res));
         }
     }
 
-    let res = scraper_miku::get_miku_latest(page)
+    let res = fetch()
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
     if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
+        cache::set_cached(cache_key, json_str).await;
     }
 
     Ok(Json(res))
 }
 
-async fn miku_featured(Query(pq): Query<PageQuery>) -> Result<Json<models::CatalogResponse>, StatusCode> {
+// ================= MIKU HANDLERS =================
+
+async fn miku_latest(
+    Query(pq): Query<PageQuery>,
+) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let page = pq.page.unwrap_or(1).max(1);
-    let cache_key = format!("miku:featured:{}", page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
+    let key = format!("miku:latest:{}", page);
+    cached_json(&key, || scraper_miku::get_miku_latest(page)).await
+}
 
-    let res = scraper_miku::get_miku_featured(page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+async fn miku_featured(
+    Query(pq): Query<PageQuery>,
+) -> Result<Json<models::CatalogResponse>, StatusCode> {
+    let page = pq.page.unwrap_or(1).max(1);
+    let key = format!("miku:featured:{}", page);
+    cached_json(&key, || scraper_miku::get_miku_featured(page)).await
 }
 
 async fn miku_random() -> Result<Json<models::RandomResponse>, StatusCode> {
@@ -112,28 +112,16 @@ async fn miku_random() -> Result<Json<models::RandomResponse>, StatusCode> {
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn miku_search(Query(sq): Query<SearchQuery>) -> Result<Json<models::CatalogResponse>, StatusCode> {
+async fn miku_search(
+    Query(sq): Query<SearchQuery>,
+) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let q = sq.q.unwrap_or_default();
     if q.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
     let page = sq.page.unwrap_or(1).max(1);
-    let cache_key = format!("miku:search:{}:{}", q, page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_miku::search_miku(&q, page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("miku:search:{}:{}", q, page);
+    cached_json(&key, || scraper_miku::search_miku(&q, page)).await
 }
 
 async fn miku_tag(
@@ -141,102 +129,38 @@ async fn miku_tag(
     Query(pq): Query<PageQuery>,
 ) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let page = pq.page.unwrap_or(1).max(1);
-    let cache_key = format!("miku:tag:{}:{}", tag_name, page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_miku::get_miku_by_tag(&tag_name, page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("miku:tag:{}:{}", tag_name, page);
+    cached_json(&key, || scraper_miku::get_miku_by_tag(&tag_name, page)).await
 }
 
 async fn miku_detail(Path(slug): Path<String>) -> Result<Json<models::DetailResponse>, StatusCode> {
-    let cache_key = format!("miku:detail:{}", slug);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::DetailResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_miku::get_miku_detail(&slug)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("miku:detail:{}", slug);
+    cached_json(&key, || scraper_miku::get_miku_detail(&slug)).await
 }
 
-async fn miku_chapter(Path(chapter_id): Path<String>) -> Result<Json<models::ChapterImagesResponse>, StatusCode> {
-    let cache_key = format!("miku:chapter:{}", chapter_id);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::ChapterImagesResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_miku::get_miku_chapter_images(&chapter_id)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+async fn miku_chapter(
+    Path(chapter_id): Path<String>,
+) -> Result<Json<models::ChapterImagesResponse>, StatusCode> {
+    let key = format!("miku:chapter:{}", chapter_id);
+    cached_json(&key, || scraper_miku::get_miku_chapter_images(&chapter_id)).await
 }
 
 // ================= DOUJIN-TH HANDLERS =================
 
-async fn doujinth_latest(Query(pq): Query<PageQuery>) -> Result<Json<models::CatalogResponse>, StatusCode> {
+async fn doujinth_latest(
+    Query(pq): Query<PageQuery>,
+) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let page = pq.page.unwrap_or(1).max(1);
-    let cache_key = format!("doujinth:latest:{}", page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_doujinth::get_doujinth_latest(page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("doujinth:latest:{}", page);
+    cached_json(&key, || scraper_doujinth::get_doujinth_latest(page)).await
 }
 
-async fn doujinth_featured(Query(pq): Query<PageQuery>) -> Result<Json<models::CatalogResponse>, StatusCode> {
+async fn doujinth_featured(
+    Query(pq): Query<PageQuery>,
+) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let page = pq.page.unwrap_or(1).max(1);
-    let cache_key = format!("doujinth:featured:{}", page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_doujinth::get_doujinth_featured(page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("doujinth:featured:{}", page);
+    cached_json(&key, || scraper_doujinth::get_doujinth_featured(page)).await
 }
 
 async fn doujinth_random() -> Result<Json<models::RandomResponse>, StatusCode> {
@@ -246,28 +170,16 @@ async fn doujinth_random() -> Result<Json<models::RandomResponse>, StatusCode> {
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-async fn doujinth_search(Query(sq): Query<SearchQuery>) -> Result<Json<models::CatalogResponse>, StatusCode> {
+async fn doujinth_search(
+    Query(sq): Query<SearchQuery>,
+) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let q = sq.q.unwrap_or_default();
     if q.is_empty() {
         return Err(StatusCode::BAD_REQUEST);
     }
     let page = sq.page.unwrap_or(1).max(1);
-    let cache_key = format!("doujinth:search:{}:{}", q, page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_doujinth::search_doujinth(&q, page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("doujinth:search:{}:{}", q, page);
+    cached_json(&key, || scraper_doujinth::search_doujinth(&q, page)).await
 }
 
 async fn doujinth_tag(
@@ -275,41 +187,15 @@ async fn doujinth_tag(
     Query(pq): Query<PageQuery>,
 ) -> Result<Json<models::CatalogResponse>, StatusCode> {
     let page = pq.page.unwrap_or(1).max(1);
-    let cache_key = format!("doujinth:tag:{}:{}", tag_name, page);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::CatalogResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_doujinth::search_doujinth(&tag_name, page)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+    let key = format!("doujinth:tag:{}:{}", tag_name, page);
+    cached_json(&key, || scraper_doujinth::search_doujinth(&tag_name, page)).await
 }
 
-async fn doujinth_detail(Path(topic_id): Path<String>) -> Result<Json<models::DetailResponse>, StatusCode> {
-    let cache_key = format!("doujinth:detail:{}", topic_id);
-    if let Some(cached_str) = cache::get_cached(&cache_key).await {
-        if let Ok(res) = serde_json::from_str::<models::DetailResponse>(&cached_str) {
-            return Ok(Json(res));
-        }
-    }
-
-    let res = scraper_doujinth::get_doujinth_detail(&topic_id)
-        .await
-        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
-
-    if let Ok(json_str) = serde_json::to_string(&res) {
-        cache::set_cached(&cache_key, json_str).await;
-    }
-
-    Ok(Json(res))
+async fn doujinth_detail(
+    Path(topic_id): Path<String>,
+) -> Result<Json<models::DetailResponse>, StatusCode> {
+    let key = format!("doujinth:detail:{}", topic_id);
+    cached_json(&key, || scraper_doujinth::get_doujinth_detail(&topic_id)).await
 }
 
 fn prewarm_doujinth_chapter(res: &models::ChapterImagesResponse) {
@@ -328,7 +214,9 @@ fn prewarm_doujinth_chapter(res: &models::ChapterImagesResponse) {
     proxy::spawn_prewarm_images(urls, "doujinth");
 }
 
-async fn doujinth_chapter(Path(topic_id): Path<String>) -> Result<Json<models::ChapterImagesResponse>, StatusCode> {
+async fn doujinth_chapter(
+    Path(topic_id): Path<String>,
+) -> Result<Json<models::ChapterImagesResponse>, StatusCode> {
     let cache_key = format!("doujinth:chapter:{}", topic_id);
     if let Some(cached_str) = cache::get_cached(&cache_key).await {
         if let Ok(res) = serde_json::from_str::<models::ChapterImagesResponse>(&cached_str) {
@@ -357,8 +245,7 @@ async fn main() {
     println!("🦀 Initializing MangaVerse Rust (Axum) High-Performance Server...");
 
     // Static assets service
-    let serve_dir = ServeDir::new("static")
-        .not_found_service(ServeFile::new("static/index.html"));
+    let serve_dir = ServeDir::new("static").not_found_service(ServeFile::new("static/index.html"));
 
     let api_routes = Router::new()
         .route("/health", get(api_health))

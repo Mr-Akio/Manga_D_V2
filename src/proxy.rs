@@ -61,17 +61,15 @@ impl ImageCache {
 
         // Prune expired entries first if approaching limit
         if self.total_bytes + len > MAX_CACHE_BYTES {
-            let mut expired_keys = Vec::new();
-            for (k, v) in &self.entries {
-                if v.inserted_at.elapsed() >= IMAGE_CACHE_TTL {
-                    expired_keys.push(k.clone());
+            let mut removed_bytes = 0usize;
+            self.entries.retain(|_, v| {
+                let keep = v.inserted_at.elapsed() < IMAGE_CACHE_TTL;
+                if !keep {
+                    removed_bytes += v.bytes.len();
                 }
-            }
-            for k in expired_keys {
-                if let Some(old) = self.entries.remove(&k) {
-                    self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
-                }
-            }
+                keep
+            });
+            self.total_bytes = self.total_bytes.saturating_sub(removed_bytes);
         }
 
         // Evict oldest entries until below target threshold
@@ -155,11 +153,15 @@ fn build_image_headers(url: &str, source: Option<&str>) -> HeaderMap {
     req_headers.insert(header::REFERER, HeaderValue::from_str(referer).unwrap());
     req_headers.insert(
         header::ACCEPT,
-        HeaderValue::from_static("image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8"),
+        HeaderValue::from_static(
+            "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8",
+        ),
     );
     req_headers.insert(
         header::HeaderName::from_static("sec-ch-ua"),
-        HeaderValue::from_static("\"Not A(Brand\";v=\"8\", \"Chromium\";v=\"132\", \"Google Chrome\";v=\"132\""),
+        HeaderValue::from_static(
+            "\"Not A(Brand\";v=\"8\", \"Chromium\";v=\"132\", \"Google Chrome\";v=\"132\"",
+        ),
     );
     req_headers.insert(
         header::HeaderName::from_static("sec-ch-ua-mobile"),
@@ -184,7 +186,10 @@ fn build_image_headers(url: &str, source: Option<&str>) -> HeaderMap {
     req_headers
 }
 
-async fn fetch_and_cache_image(url: &str, source: Option<&str>) -> Result<(String, Bytes, bool), StatusCode> {
+async fn fetch_and_cache_image(
+    url: &str,
+    source: Option<&str>,
+) -> Result<(String, Bytes, bool), StatusCode> {
     // 1. Fast path: check RAM cache
     {
         let cache = get_cache().read().await;
@@ -222,7 +227,9 @@ async fn fetch_and_cache_image(url: &str, source: Option<&str>) -> Result<(Strin
             tokio::time::sleep(Duration::from_millis(120)).await;
             match client.get(url).headers(req_headers).send().await {
                 Ok(r) if r.status().is_success() => Ok(r),
-                Ok(r) => Err(StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND)),
+                Ok(r) => {
+                    Err(StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND))
+                }
                 Err(_) => Err(StatusCode::BAD_GATEWAY),
             }
         }
@@ -265,7 +272,8 @@ pub async fn proxy_image_handler(Query(params): Query<ProxyQuery>) -> Result<Res
         return Err(StatusCode::BAD_REQUEST);
     }
 
-    let (content_type, bytes, hit) = fetch_and_cache_image(&params.url, params.source.as_deref()).await?;
+    let (content_type, bytes, hit) =
+        fetch_and_cache_image(&params.url, params.source.as_deref()).await?;
 
     let body = Body::from(bytes);
     let mut response = body.into_response();

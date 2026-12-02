@@ -26,22 +26,22 @@ const state = {
 };
 
 const POPULAR_TAGS = [
-    { id: 'ภาพสี', label: '🎨 ภาพสี' },
-    { id: 'Uncensored', label: '⚡ ไม่เซ็นเซอร์' },
-    { id: 'นักเรียน', label: '🎓 นักเรียน' },
-    { id: 'ฮาเร็ม', label: '👑 ฮาเร็ม' },
-    { id: 'สาวแกล', label: '🍑 สาวแกล' },
-    { id: 'แม่บ้าน', label: '🌸 แม่บ้าน' },
-    { id: 'สาวใหญ่', label: '💋 สาวใหญ่' },
-    { id: 'NTR', label: '💔 NTR' },
-    { id: 'เพื่อนสมัยเด็ก', label: '💘 เพื่อนสมัยเด็ก' },
-    { id: 'ชุดว่ายน้ำ', label: '👙 ชุดว่ายน้ำ' },
-    { id: 'แฟนตาซี', label: '🧝 แฟนตาซี' },
-    { id: 'สาวแว่น', label: '👓 สาวแว่น' },
-    { id: 'พยาบาล', label: '💉 พยาบาล' },
-    { id: 'สาวออฟฟิศ', label: '🏢 สาวออฟฟิศ' },
-    { id: 'โรแมนติก', label: '💖 โรแมนติก' },
-    { id: 'คอมดี้', label: '😂 คอมเมดี้' },
+    { id: 'ภาพสี', label: 'ภาพสี', icon: 'fa-palette' },
+    { id: 'Uncensored', label: 'ไม่เซ็นเซอร์', icon: 'fa-eye-slash' },
+    { id: 'นักเรียน', label: 'นักเรียน', icon: 'fa-graduation-cap' },
+    { id: 'ฮาเร็ม', label: 'ฮาเร็ม', icon: 'fa-crown' },
+    { id: 'สาวแกล', label: 'สาวแกล', icon: 'fa-sparkles' },
+    { id: 'แม่บ้าน', label: 'แม่บ้าน', icon: 'fa-house-user' },
+    { id: 'สาวใหญ่', label: 'สาวใหญ่', icon: 'fa-user-tie' },
+    { id: 'NTR', label: 'NTR', icon: 'fa-heart-crack' },
+    { id: 'เพื่อนสมัยเด็ก', label: 'เพื่อนสมัยเด็ก', icon: 'fa-user-group' },
+    { id: 'ชุดว่ายน้ำ', label: 'ชุดว่ายน้ำ', icon: 'fa-umbrella-beach' },
+    { id: 'แฟนตาซี', label: 'แฟนตาซี', icon: 'fa-wand-magic-sparkles' },
+    { id: 'สาวแว่น', label: 'สาวแว่น', icon: 'fa-glasses' },
+    { id: 'พยาบาล', label: 'พยาบาล', icon: 'fa-kit-medical' },
+    { id: 'สาวออฟฟิศ', label: 'สาวออฟฟิศ', icon: 'fa-briefcase' },
+    { id: 'โรแมนติก', label: 'โรแมนติก', icon: 'fa-heart' },
+    { id: 'คอมดี้', label: 'คอมเมดี้', icon: 'fa-face-laugh-beam' },
 ];
 
 // =========================================================
@@ -90,13 +90,14 @@ function renderPopularTags() {
     container.innerHTML = POPULAR_TAGS.map(t => {
         const isActive = state.currentTag === t.id;
         const cls = isActive
-            ? 'px-3 py-1 bg-sky-500/25 border border-sky-400 text-sky-200 font-bold rounded-lg text-xs transition flex items-center gap-1.5 shadow-sm whitespace-nowrap cursor-pointer'
-            : 'px-3 py-1 bg-wt-card hover:bg-wt-hover border border-wt-border rounded-lg text-xs font-semibold text-gray-300 hover:text-white transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer';
+            ? 'px-3 py-1 bg-accent/15 border border-accent/60 text-red-200 font-bold rounded-lg text-xs transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer'
+            : 'px-3 py-1 bg-wt-dark hover:bg-wt-hover border border-wt-border rounded-lg text-xs font-medium text-zinc-300 hover:text-white transition flex items-center gap-1.5 whitespace-nowrap cursor-pointer';
         
         return `
             <button type="button" onclick="toggleTag('${t.id}')" class="${cls}">
+                <i class="fa-solid ${t.icon || 'fa-tag'} text-[11px] ${isActive ? 'text-accent' : 'text-zinc-400'}" aria-hidden="true"></i>
                 <span>${t.label}</span>
-                ${isActive ? '<i class="fa-solid fa-xmark text-[10px] ml-0.5 text-sky-300 hover:text-white"></i>' : ''}
+                ${isActive ? '<i class="fa-solid fa-xmark text-[10px] ml-0.5 text-red-300 hover:text-white" aria-hidden="true"></i>' : ''}
             </button>
         `;
     }).join('');
@@ -206,33 +207,32 @@ function updateSourceButtonsUI(source = state.currentSource) {
     if (!btnMiku || !btnDth || !iconBadge) return;
 
     if (source === 'miku') {
-        btnMiku.className = 'source-btn-miku active px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-1.5 border border-transparent';
-        btnDth.className = 'source-btn-dth px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-gray-400 hover:text-white transition-all duration-200 flex items-center gap-1.5 border border-transparent';
-        iconBadge.className = 'w-8 h-8 rounded-lg bg-sky-500/20 text-sky-400 border border-sky-500/30 flex items-center justify-center text-sm font-bold';
-        iconBadge.innerHTML = '<i class="fa-solid fa-cloud-moon"></i>';
+        btnMiku.className = 'source-btn-miku active px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors duration-150 flex items-center gap-1.5 border border-transparent cursor-pointer';
+        btnDth.className = 'source-btn-dth px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-zinc-400 hover:text-zinc-100 transition-colors duration-150 flex items-center gap-1.5 border border-transparent cursor-pointer';
+        iconBadge.className = 'w-8 h-8 rounded-lg bg-wt-card text-zinc-100 border border-wt-border flex items-center justify-center text-sm font-bold';
+        iconBadge.innerHTML = '<i class="fa-solid fa-cloud-moon text-sky-400" aria-hidden="true"></i>';
     } else {
-        btnDth.className = 'source-btn-dth active px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold transition-all duration-200 flex items-center gap-1.5 border border-transparent';
-        btnMiku.className = 'source-btn-miku px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-gray-400 hover:text-white transition-all duration-200 flex items-center gap-1.5 border border-transparent';
-        iconBadge.className = 'w-8 h-8 rounded-lg bg-amber-500/20 text-amber-400 border border-amber-500/30 flex items-center justify-center text-sm font-bold';
-        iconBadge.innerHTML = '<i class="fa-solid fa-bolt"></i>';
+        btnDth.className = 'source-btn-dth active px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-bold transition-colors duration-150 flex items-center gap-1.5 border border-transparent cursor-pointer';
+        btnMiku.className = 'source-btn-miku px-2.5 sm:px-4 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-zinc-400 hover:text-zinc-100 transition-colors duration-150 flex items-center gap-1.5 border border-transparent cursor-pointer';
+        iconBadge.className = 'w-8 h-8 rounded-lg bg-wt-card text-zinc-100 border border-wt-border flex items-center justify-center text-sm font-bold';
+        iconBadge.innerHTML = '<i class="fa-solid fa-bolt text-amber-400" aria-hidden="true"></i>';
     }
 }
 
 function updateCatalogHeader() {
     const catalogTitle = document.getElementById('catalogTitle');
     const sourceName = state.currentSource === 'miku' ? 'Miku' : 'Manga-TH';
-    const colorClass = state.currentSource === 'miku' ? 'text-sky-400' : 'text-amber-400';
 
     if (state.currentTag) {
-        catalogTitle.innerHTML = `แท็กยอดนิยม: <span class="${colorClass}">#${escapeHtml(state.currentTag)}</span> (${sourceName})`;
+        catalogTitle.innerHTML = `แท็กยอดนิยม: <span class="text-accent">#${escapeHtml(state.currentTag)}</span> <span class="text-zinc-400 font-semibold text-base">(${sourceName})</span>`;
     } else if (state.searchQuery) {
-        catalogTitle.innerHTML = `ผลการค้นหา: <span class="${colorClass}">"${escapeHtml(state.searchQuery)}"</span> (${sourceName})`;
+        catalogTitle.innerHTML = `ผลการค้นหา: <span class="text-accent">"${escapeHtml(state.searchQuery)}"</span> <span class="text-zinc-400 font-semibold text-base">(${sourceName})</span>`;
     } else if (state.viewMode === 'featured') {
-        catalogTitle.innerHTML = `เรื่องเด่นยอดนิยม: <span class="${colorClass}">${sourceName}</span>`;
+        catalogTitle.innerHTML = `เรื่องเด่นยอดนิยม: <span class="text-zinc-300">${sourceName}</span>`;
     } else if (state.viewMode === 'random') {
-        catalogTitle.innerHTML = `สุ่มมังงะ: <span class="${colorClass}">${sourceName}</span>`;
+        catalogTitle.innerHTML = `สุ่มมังงะ: <span class="text-zinc-300">${sourceName}</span>`;
     } else {
-        catalogTitle.innerHTML = `มังงะอัปเดตล่าสุด: <span class="${colorClass}">${sourceName}</span>`;
+        catalogTitle.innerHTML = `มังงะอัปเดตล่าสุด: <span class="text-zinc-300">${sourceName}</span>`;
     }
 }
 
@@ -594,7 +594,7 @@ function updatePaginationControls(data, page = state.currentPage) {
             prevBtn.classList.add('opacity-40', 'cursor-not-allowed');
         }
         if (currPageDisplay) {
-            currPageDisplay.innerHTML = `<i class="fa-solid fa-dice mr-1 text-purple-400"></i> สุ่มชุดที่ ${state.randomBatch || 1}`;
+            currPageDisplay.innerHTML = `<i class="fa-solid fa-dice mr-1 text-accent" aria-hidden="true"></i> สุ่มชุดที่ ${state.randomBatch || 1}`;
         }
         if (nextPageBtn) {
             nextPageBtn.disabled = false;
@@ -643,9 +643,7 @@ function renderMangaCards(items) {
     const grid = document.getElementById('mangaGrid');
     grid.innerHTML = items.map(item => {
         const isRead = state.readChapters.has(item.id);
-        const sourceBadgeClass = item.source === 'miku' 
-            ? 'bg-sky-500/90 text-white' 
-            : 'bg-amber-500/90 text-black';
+        const dotClass = item.source === 'miku' ? 'bg-sky-400' : 'bg-amber-400';
         const sourceLabel = item.source === 'miku' ? 'Miku' : 'TH';
         
         const directThumb = getImageUrl(item.thumbnail, item.source);
@@ -654,16 +652,16 @@ function renderMangaCards(items) {
         return `
             <a href="/?source=${encodeURIComponent(item.source)}&manga=${encodeURIComponent(item.id)}" 
                 onclick="handleCardClick(event, '${escapeHtml(item.id)}', '${escapeHtml(item.source)}')" 
-                class="manga-card block bg-wt-card border border-wt-border hover:border-sky-500/50 rounded-xl overflow-hidden cursor-pointer flex flex-col group relative no-underline text-inherit">
+                class="manga-card block bg-wt-card border border-wt-border rounded-xl overflow-hidden cursor-pointer flex flex-col group relative no-underline text-inherit">
                 
                 <!-- Poster Image Container -->
-                <div class="aspect-[3/4] w-full relative bg-gray-900 overflow-hidden">
+                <div class="aspect-[3/4] w-full relative bg-zinc-900 overflow-hidden">
                     <img src="${directThumb}" 
                          alt="${escapeHtml(item.title)}" 
                          referrerpolicy="no-referrer"
                          loading="lazy" 
                          decoding="async"
-                         class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                         class="w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
                          onerror="if(!this.dataset.retried && '${item.thumbnail || ''}'){ this.dataset.retried='1'; this.src='/api/proxy-image?url=' + encodeURIComponent('${item.thumbnail}') + '&source=${item.source}'; }">
 
                     ${directOverlay ? `
@@ -673,35 +671,36 @@ function renderMangaCards(items) {
                              referrerpolicy="no-referrer"
                              loading="lazy"
                              decoding="async"
-                             class="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-105"
+                             class="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-[1.03]"
                              onerror="if(!this.dataset.retried){ this.dataset.retried='1'; this.src='/api/proxy-image?url=' + encodeURIComponent('${item.thumbnail_overlay}') + '&source=${item.source}'; } else { this.style.display='none'; }">
                     ` : ''}
 
-                    <!-- Badges -->
-                    <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded text-[10px] font-bold shadow-md ${sourceBadgeClass}">
+                    <!-- Restrained Editorial Badges -->
+                    <span class="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-wt-dark/85 border border-white/15 text-[10px] font-semibold text-zinc-100 flex items-center gap-1">
+                        <span class="w-1.5 h-1.5 rounded-full ${dotClass}" aria-hidden="true"></span>
                         ${sourceLabel}
                     </span>
 
                     ${isRead ? `
-                        <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/90 text-white shadow-md flex items-center gap-1">
-                            <i class="fa-solid fa-check text-[9px]"></i> อ่านแล้ว
+                        <span class="absolute top-2 right-2 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-950/90 border border-emerald-500/40 text-emerald-300 flex items-center gap-1">
+                            <i class="fa-solid fa-check text-[9px]" aria-hidden="true"></i> อ่านแล้ว
                         </span>
                     ` : ''}
 
-                    <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/40 to-transparent p-2 pt-6">
-                        <span class="text-[10px] font-medium text-gray-300 line-clamp-1">
-                            <i class="fa-regular fa-clock mr-1 text-sky-400"></i> ${escapeHtml(item.updated_at || item.latest_chapter || 'ล่าสุด')}
+                    <div class="absolute bottom-0 inset-x-0 bg-gradient-to-t from-black/90 via-black/45 to-transparent p-2 pt-6">
+                        <span class="text-[11px] font-medium text-zinc-300 line-clamp-1">
+                            <i class="fa-regular fa-clock mr-1 text-zinc-400" aria-hidden="true"></i> ${escapeHtml(item.updated_at || item.latest_chapter || 'ล่าสุด')}
                         </span>
                     </div>
                 </div>
 
                 <!-- Info Block -->
-                <div class="p-2 sm:p-2.5 flex-grow flex flex-col justify-between">
-                    <h3 class="text-xs sm:text-sm font-bold text-gray-100 group-hover:text-sky-400 transition-colors line-clamp-2 leading-tight">
+                <div class="p-2.5 flex-grow flex flex-col justify-between">
+                    <h3 class="text-xs sm:text-sm font-semibold text-zinc-100 group-hover:text-white transition-colors line-clamp-2 leading-snug">
                         ${escapeHtml(item.title)}
                     </h3>
                     ${item.subtitle ? `
-                        <p class="text-[10px] text-gray-400 truncate mt-0.5 font-normal">
+                        <p class="text-[11px] text-zinc-400 truncate mt-1 font-normal">
                             ${escapeHtml(item.subtitle)}
                         </p>
                     ` : ''}
@@ -822,10 +821,11 @@ async function openMangaDetail(id, showModal = true) {
         
         // Badge
         const badge = document.getElementById('modalSourceBadge');
-        badge.textContent = data.source === 'miku' ? 'Miku' : 'Manga-TH';
-        badge.className = data.source === 'miku' 
-            ? 'absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-bold bg-sky-500 text-white shadow'
-            : 'absolute top-2 left-2 px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500 text-black shadow';
+        const dotHtml = data.source === 'miku'
+            ? '<span class="w-1.5 h-1.5 rounded-full bg-sky-400 inline-block mr-1" aria-hidden="true"></span>Miku'
+            : '<span class="w-1.5 h-1.5 rounded-full bg-amber-400 inline-block mr-1" aria-hidden="true"></span>Manga-TH';
+        badge.innerHTML = dotHtml;
+        badge.className = 'absolute top-2 left-2 px-2 py-0.5 rounded text-[11px] font-semibold bg-wt-dark/90 border border-white/15 text-zinc-100 flex items-center';
 
         document.getElementById('modalTitle').textContent = data.title;
         document.getElementById('modalSubtitle').textContent = data.subtitle || '';
@@ -836,12 +836,12 @@ async function openMangaDetail(id, showModal = true) {
         if (data.genres && data.genres.length > 0) {
             genresDiv.innerHTML = data.genres.map(g => `
                 <button type="button" onclick="selectTagFromModal('${escapeHtml(g)}')" 
-                    class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-wt-dark hover:bg-sky-500/20 border border-wt-border hover:border-sky-500/50 text-gray-300 hover:text-sky-300 transition cursor-pointer flex items-center gap-1 shadow-sm">
-                    <i class="fa-solid fa-tag text-[9px] text-sky-400"></i> ${escapeHtml(g)}
+                    class="px-2.5 py-0.5 rounded-md text-[11px] font-medium bg-wt-dark hover:bg-wt-hover border border-wt-border hover:border-zinc-500 text-zinc-300 hover:text-white transition cursor-pointer flex items-center gap-1">
+                    <i class="fa-solid fa-tag text-[9px] text-zinc-400" aria-hidden="true"></i> ${escapeHtml(g)}
                 </button>
             `).join('');
         } else {
-            genresDiv.innerHTML = '<span class="text-[11px] text-gray-500">- ไม่มีข้อมูลแท็ก -</span>';
+            genresDiv.innerHTML = '<span class="text-[11px] text-zinc-500">- ไม่มีข้อมูลแท็ก -</span>';
         }
 
         // Bookmark button state
@@ -877,20 +877,20 @@ function renderModalChapterList() {
                 onclick="handleChapterClick(event, ${idx})" 
                 class="flex items-center justify-between p-2.5 rounded-xl bg-wt-dark hover:bg-wt-hover border border-wt-border cursor-pointer transition group no-underline text-inherit block">
                 <div class="flex items-center gap-2 min-w-0">
-                    <span class="w-6 h-6 rounded-lg bg-wt-card text-[11px] font-bold text-gray-400 group-hover:text-sky-400 flex items-center justify-center flex-shrink-0">
+                    <span class="w-6 h-6 rounded-lg bg-wt-card text-[11px] font-bold text-zinc-400 group-hover:text-zinc-100 flex items-center justify-center flex-shrink-0">
                         ${idx + 1}
                     </span>
-                    <span class="text-xs sm:text-sm font-semibold text-gray-200 group-hover:text-white truncate">
+                    <span class="text-xs sm:text-sm font-semibold text-zinc-200 group-hover:text-white truncate">
                         ${escapeHtml(ch.title || `ตอนที่ ${ch.chapter_num || idx + 1}`)}
                     </span>
                 </div>
                 <div class="flex items-center gap-2 flex-shrink-0">
                     ${isRead ? `
                         <span class="text-[10px] text-emerald-400 font-bold flex items-center gap-1">
-                            <i class="fa-solid fa-check"></i> อ่านแล้ว
+                            <i class="fa-solid fa-check" aria-hidden="true"></i> อ่านแล้ว
                         </span>
                     ` : ''}
-                    <i class="fa-solid fa-chevron-right text-[10px] text-gray-500 group-hover:text-sky-400 transition"></i>
+                    <i class="fa-solid fa-chevron-right text-[10px] text-zinc-500 group-hover:text-zinc-200 transition" aria-hidden="true"></i>
                 </div>
             </a>
         `;
@@ -1480,14 +1480,14 @@ function openChapterDrawer() {
                 onclick="handleDrawerChapterClick(event, ${idx})" 
                 class="flex items-center justify-between p-2.5 rounded-xl border text-xs cursor-pointer transition no-underline text-inherit block ${
                     isCurrent 
-                        ? 'bg-sky-500/20 border-sky-500/60 text-sky-400 font-bold' 
-                        : 'bg-wt-dark hover:bg-wt-hover border-wt-border text-gray-300 font-semibold'
+                        ? 'bg-accent/15 border-accent/50 text-red-200 font-bold' 
+                        : 'bg-wt-dark hover:bg-wt-hover border-wt-border text-zinc-300 font-semibold'
                 }">
                 <div class="flex items-center gap-2 truncate">
                     <span>${idx + 1}.</span>
                     <span class="truncate">${escapeHtml(ch.title || `ตอนที่ ${idx + 1}`)}</span>
                 </div>
-                ${isRead ? '<i class="fa-solid fa-check text-emerald-400 text-[10px]"></i>' : ''}
+                ${isRead ? '<i class="fa-solid fa-check text-emerald-400 text-[10px]" aria-hidden="true"></i>' : ''}
             </a>
         `;
     }).join('');
@@ -1522,9 +1522,9 @@ function setReaderWidth(mode, save = true) {
         const btn = document.getElementById(`widthBtn${m.charAt(0).toUpperCase() + m.slice(1)}`);
         if (!btn) return;
         if (m === mode) {
-            btn.className = 'py-1.5 px-2 rounded-lg bg-sky-500/20 text-sky-400 border border-sky-500/40 font-semibold text-center';
+            btn.className = 'py-1.5 px-2 rounded-lg bg-accent/15 text-red-300 border border-accent/50 font-semibold text-center cursor-pointer';
         } else {
-            btn.className = 'py-1.5 px-2 rounded-lg bg-wt-dark text-gray-400 border border-wt-border font-semibold text-center';
+            btn.className = 'py-1.5 px-2 rounded-lg bg-wt-dark text-zinc-400 border border-wt-border font-semibold text-center cursor-pointer';
         }
     });
 
@@ -1557,14 +1557,14 @@ function switchBookmarkTab(tab) {
     const countText = document.getElementById('savedCountText');
 
     if (tab === 'bookmarks') {
-        bmBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-sky-500 text-white';
-        histBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold text-gray-400 hover:text-white';
+        bmBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-accent text-white cursor-pointer';
+        histBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold text-zinc-400 hover:text-white cursor-pointer';
         
         countText.textContent = `บันทึกรายการโปรด ${state.bookmarks.length} เรื่อง`;
         renderSavedItems(state.bookmarks, 'bookmark');
     } else {
-        histBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-sky-500 text-white';
-        bmBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold text-gray-400 hover:text-white';
+        histBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold bg-accent text-white cursor-pointer';
+        bmBtn.className = 'px-3 py-1 rounded-lg text-xs font-bold text-zinc-400 hover:text-white cursor-pointer';
         
         countText.textContent = `ประวัติการอ่าน ${state.history.length} เรื่อง`;
         renderSavedItems(state.history, 'history');
@@ -1600,8 +1600,9 @@ function renderSavedItems(items, type) {
                      class="w-10 h-14 object-cover rounded-lg bg-gray-800 flex-shrink-0" onerror="this.src='';">
                 <div class="min-w-0">
                     <h5 class="text-xs font-bold text-white truncate">${escapeHtml(item.title)}</h5>
-                    <p class="text-[10px] text-gray-400 mt-0.5">
-                        <span class="px-1.5 py-0.2 rounded ${item.source === 'miku' ? 'bg-sky-500/20 text-sky-400' : 'bg-amber-500/20 text-amber-400'} font-semibold mr-1">
+                    <p class="text-[10px] text-zinc-400 mt-0.5 flex items-center gap-1">
+                        <span class="px-1.5 py-0.2 rounded bg-wt-card border border-wt-border text-zinc-200 font-semibold mr-1 inline-flex items-center gap-1">
+                            <span class="w-1.5 h-1.5 rounded-full ${item.source === 'miku' ? 'bg-sky-400' : 'bg-amber-400'}"></span>
                             ${item.source === 'miku' ? 'Miku' : 'TH'}
                         </span>
                         ${item.chapterTitle ? escapeHtml(item.chapterTitle) : ''}
@@ -1651,11 +1652,11 @@ function updateModalBookmarkBtn() {
     const isBookmarked = state.bookmarks.some(b => b.id === state.currentManga.id);
 
     if (isBookmarked) {
-        btn.innerHTML = '<i class="fa-solid fa-bookmark text-sky-400"></i> บันทึกแล้ว';
-        btn.className = 'py-2.5 px-3.5 bg-sky-500/10 border border-sky-500/40 text-sky-400 rounded-xl text-sm transition flex items-center gap-1.5 font-bold';
+        btn.innerHTML = '<i class="fa-solid fa-bookmark text-accent" aria-hidden="true"></i> บันทึกแล้ว';
+        btn.className = 'py-2.5 px-3.5 bg-accent/15 border border-accent/50 text-red-200 rounded-xl text-sm transition flex items-center gap-1.5 font-bold cursor-pointer';
     } else {
-        btn.innerHTML = '<i class="fa-regular fa-bookmark"></i> บันทึก';
-        btn.className = 'py-2.5 px-3.5 bg-wt-dark hover:bg-gray-800 border border-wt-border text-gray-300 hover:text-white rounded-xl text-sm transition flex items-center gap-1.5 font-semibold';
+        btn.innerHTML = '<i class="fa-regular fa-bookmark" aria-hidden="true"></i> บันทึก';
+        btn.className = 'py-2.5 px-3.5 bg-wt-dark hover:bg-wt-hover border border-wt-border text-zinc-300 hover:text-white rounded-xl text-sm transition flex items-center gap-1.5 font-semibold cursor-pointer';
     }
 }
 

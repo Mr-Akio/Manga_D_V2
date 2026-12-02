@@ -1,16 +1,16 @@
 @import url('https://fonts.googleapis.com/css2?family=Prompt:ital,wght@0,300;0,400;0,500;0,600;0,700;0,800;1,400&display=swap');
 
 :root {
-    --bg-dark: #0a0a0d;
-    --bg-card: #15161e;
-    --bg-card-hover: #1e1f2b;
-    --border-color: #262838;
+    --bg-dark: #0c0c0e;
+    --bg-card: #141417;
+    --bg-card-hover: #1e1e22;
+    --border-color: #27272c;
+    --accent-primary: #e5484d;
+    --accent-primary-hover: #d63d42;
     --accent-miku: #38bdf8;
-    --accent-miku-hover: #0284c7;
     --accent-dth: #f59e0b;
-    --accent-dth-hover: #d97706;
-    --text-primary: #f3f4f6;
-    --text-muted: #9ca3af;
+    --text-primary: #f4f4f5;
+    --text-muted: #a1a1aa;
     --reader-max-width: 800px;
 }
 
@@ -19,6 +19,7 @@ body {
     background-color: var(--bg-dark);
     color: var(--text-primary);
     overflow-x: hidden;
+    -webkit-font-smoothing: antialiased;
 }
 
 /* Custom Scrollbar */
@@ -27,14 +28,14 @@ body {
     height: 6px;
 }
 ::-webkit-scrollbar-track {
-    background: #0f1015;
+    background: #0c0c0e;
 }
 ::-webkit-scrollbar-thumb {
-    background: #2a2b38;
+    background: #27272c;
     border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: #3f4157;
+    background: #3f3f46;
 }
 
 /* ------------------------------------------------------------- */
@@ -151,48 +152,54 @@ body {
     transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.25s ease;
 }
 
-/* Card hover animation */
+/* Card hover animation (restrained 2px editorial lift, zero neon glow) */
 .manga-card {
-    transition: transform 0.25s cubic-bezier(0.16, 1, 0.3, 1), box-shadow 0.25s ease, border-color 0.25s ease;
+    transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1), border-color 0.2s ease, background-color 0.2s ease;
 }
 .manga-card:hover {
-    transform: translateY(-4px);
-    box-shadow: 0 12px 24px -10px rgba(0, 0, 0, 0.7);
+    transform: translateY(-2px);
+    background-color: var(--bg-card-hover);
+    border-color: #3f3f46;
 }
 
-/* Source Active Glows */
-.source-btn-miku.active {
-    background: linear-gradient(135deg, #0284c7 0%, #38bdf8 100%);
-    color: #ffffff;
-    box-shadow: 0 0 15px rgba(56, 189, 248, 0.4);
-    border-color: #38bdf8;
-}
+/* Source Switcher Active States (High-contrast Editorial Ink Pill — zero AI neon glow) */
+.source-btn-miku.active,
 .source-btn-dth.active {
-    background: linear-gradient(135deg, #d97706 0%, #f59e0b 100%);
-    color: #000000;
-    box-shadow: 0 0 15px rgba(245, 158, 11, 0.4);
-    border-color: #f59e0b;
+    background-color: #f4f4f5;
+    color: #0c0c0e;
+    border-color: transparent;
+    font-weight: 700;
 }
 
-/* View Mode Button Styling (Matching User Design) */
+/* View Mode Active Tab */
 .view-mode-btn {
     border: 1px solid transparent;
 }
 .view-mode-btn.active {
-    background-color: #1e202c !important;
-    color: #ffffff !important;
-    border-color: #4b5563 !important;
+    background-color: #27272c !important;
+    color: #f4f4f5 !important;
+    border-color: #3f3f46 !important;
     font-weight: 700 !important;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
 }
 
 /* Pulse animation for loading skeletons */
 @keyframes pulse-subtle {
-    0%, 100% { opacity: 0.6; }
-    50% { opacity: 0.3; }
+    0%, 100% { opacity: 0.65; }
+    50% { opacity: 0.35; }
 }
 .skeleton {
     animation: pulse-subtle 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-    background-color: #1e202c;
+    background-color: #18181b;
+}
+
+/* Respect reduced motion accessibility preference */
+@media (prefers-reduced-motion: reduce) {
+    .manga-card,
+    .reader-bar,
+    .skeleton,
+    * {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
+    }
 }
 

@@ -57,7 +57,10 @@ pub struct DetailResponse {
 #[serde(untagged)]
 pub enum ChapterImage {
     Single(String),
-    Dual { src: String, overlay: Option<String> },
+    Dual {
+        src: String,
+        overlay: Option<String>,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -72,4 +75,3 @@ pub struct ChapterImagesResponse {
     pub next_chapter: Option<String>,
     pub source: String,
 }
-

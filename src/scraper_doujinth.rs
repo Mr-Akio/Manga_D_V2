@@ -23,9 +23,14 @@ fn get_client() -> &'static reqwest::Client {
         headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_STR));
         headers.insert(
             ACCEPT,
-            HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+            HeaderValue::from_static(
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            ),
         );
-        headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("th-TH,th;q=0.9,en-US;q=0.8"));
+        headers.insert(
+            ACCEPT_LANGUAGE,
+            HeaderValue::from_static("th-TH,th;q=0.9,en-US;q=0.8"),
+        );
         headers.insert(REFERER, HeaderValue::from_static(DOUJINTH_REFERER));
 
         reqwest::Client::builder()
@@ -61,7 +66,10 @@ pub async fn fetch_html(url: &str) -> Result<String, String> {
             Ok(text)
         }
         err => {
-            eprintln!("[DoujinTHScraper] Direct fetch failed for {}: {:?}. Trying Jina Relay...", url, err);
+            eprintln!(
+                "[DoujinTHScraper] Direct fetch failed for {}: {:?}. Trying Jina Relay...",
+                url, err
+            );
             let jina_url = format!("https://r.jina.ai/{}", url);
             let jina_client = get_jina_client();
 
@@ -82,13 +90,24 @@ pub async fn fetch_html(url: &str) -> Result<String, String> {
     }
 }
 
+static RE_BLOCK: OnceLock<Regex> = OnceLock::new();
+static RE_URL: OnceLock<Regex> = OnceLock::new();
+static RE_TOPIC: OnceLock<Regex> = OnceLock::new();
+static RE_PID: OnceLock<Regex> = OnceLock::new();
+static RE_CLEAN: OnceLock<Regex> = OnceLock::new();
+static RE_THAI: OnceLock<Regex> = OnceLock::new();
+static RE_L_BLOCK: OnceLock<Regex> = OnceLock::new();
+static RE_L_PAIR: OnceLock<Regex> = OnceLock::new();
+
 pub fn extract_grid_items(html_str: &str, badge_override: Option<&str>) -> Vec<MangaItem> {
     let document = Html::parse_document(html_str);
 
     // 1. Map style background images: #post_doujin_X { background-image: url('...'); }
     let mut style_imgs: HashMap<String, (String, Option<String>)> = HashMap::new();
-    let re_block = Regex::new(r"#post_doujin_(\d+)\s*\{[^}]*background-image:\s*([^;]+);").unwrap();
-    let re_url = Regex::new(r#"url\(['"]?([^'")]+)['"]?\)"#).unwrap();
+    let re_block = RE_BLOCK.get_or_init(|| {
+        Regex::new(r"#post_doujin_(\d+)\s*\{[^}]*background-image:\s*([^;]+);").unwrap()
+    });
+    let re_url = RE_URL.get_or_init(|| Regex::new(r#"url\(['"]?([^'")]+)['"]?\)"#).unwrap());
 
     let style_sel = Selector::parse("style").unwrap();
     for style_elem in document.select(&style_sel) {
@@ -125,15 +144,16 @@ pub fn extract_grid_items(html_str: &str, badge_override: Option<&str>) -> Vec<M
     }
 
     // 2. Select card elements
-    let mut cards_selector = Selector::parse(".hentai-item, .layer_grid a[href*='topic=']").unwrap();
+    let mut cards_selector =
+        Selector::parse(".hentai-item, .layer_grid a[href*='topic=']").unwrap();
     let mut cards: Vec<_> = document.select(&cards_selector).collect();
     if cards.is_empty() {
         cards_selector = Selector::parse("a[href*='topic=']").unwrap();
         cards = document.select(&cards_selector).collect();
     }
 
-    let re_topic = Regex::new(r"topic=(\d+)").unwrap();
-    let re_pid = Regex::new(r"post_doujin_(\d+)").unwrap();
+    let re_topic = RE_TOPIC.get_or_init(|| Regex::new(r"topic=(\d+)").unwrap());
+    let re_pid = RE_PID.get_or_init(|| Regex::new(r"post_doujin_(\d+)").unwrap());
     let name_sel = Selector::parse(".well, .topic_new_name").unwrap();
     let img_sel = Selector::parse("img").unwrap();
 
@@ -188,7 +208,10 @@ pub fn extract_grid_items(html_str: &str, badge_override: Option<&str>) -> Vec<M
 
         let (clean_title, subtitle) = if let Some(idx) = title.find(" - [") {
             let (c, s) = title.split_at(idx);
-            (c.trim().to_string(), Some(s.trim_start_matches(" -").trim().to_string()))
+            (
+                c.trim().to_string(),
+                Some(s.trim_start_matches(" -").trim().to_string()),
+            )
         } else {
             (title.clone(), None)
         };
@@ -201,7 +224,11 @@ pub fn extract_grid_items(html_str: &str, badge_override: Option<&str>) -> Vec<M
 
         items.push(MangaItem {
             id: topic_id,
-            title: if clean_title.is_empty() { title } else { clean_title },
+            title: if clean_title.is_empty() {
+                title
+            } else {
+                clean_title
+            },
             subtitle,
             url: full_url,
             thumbnail: thumb,
@@ -217,7 +244,10 @@ pub fn extract_grid_items(html_str: &str, badge_override: Option<&str>) -> Vec<M
 
 pub async fn get_doujinth_latest(page: i32) -> Result<CatalogResponse, String> {
     let offset = (page - 1) * 24;
-    let url = format!("https://doujin-th.com/forum/index.php/board,1.{}.html", offset);
+    let url = format!(
+        "https://doujin-th.com/forum/index.php/board,1.{}.html",
+        offset
+    );
     let html = fetch_html(&url).await?;
     let items = extract_grid_items(&html, None);
     let has_next = items.len() >= 20;
@@ -245,7 +275,10 @@ pub async fn get_doujinth_featured(page: i32) -> Result<CatalogResponse, String>
         })
     } else {
         let offset = (page - 1) * 24;
-        let url = format!("https://doujin-th.com/forum/index.php/board,1.{}.html", offset);
+        let url = format!(
+            "https://doujin-th.com/forum/index.php/board,1.{}.html",
+            offset
+        );
         let html = fetch_html(&url).await?;
         let items = extract_grid_items(&html, Some("เรื่องเด่นแนะนำ"));
         let has_next = items.len() >= 20;
@@ -266,7 +299,10 @@ pub async fn get_doujinth_random() -> Result<RandomResponse, String> {
         rng.gen_range(1..=50)
     };
     let offset = (rand_page - 1) * 24;
-    let url = format!("https://doujin-th.com/forum/index.php/board,1.{}.html", offset);
+    let url = format!(
+        "https://doujin-th.com/forum/index.php/board,1.{}.html",
+        offset
+    );
     let html = fetch_html(&url).await?;
     let mut items = extract_grid_items(&html, Some("มังงะแบบสุ่ม"));
     {
@@ -335,8 +371,12 @@ pub async fn get_doujinth_detail(topic_id: &str) -> Result<DetailResponse, Strin
     // Cover
     let mut cover = String::new();
     let mut cover_overlay = None;
-    let re_clean = Regex::new(r#""(https://s\d+\.hentaithai\.net/clean/[^"]+?\.webp)""#).unwrap();
-    let re_thai = Regex::new(r#""(https://s\d+\.hentaithai\.net/thai/[^"]+?\.webp)""#).unwrap();
+    let re_clean = RE_CLEAN.get_or_init(|| {
+        Regex::new(r#""(https://s\d+\.hentaithai\.net/clean/[^"]+?\.webp)""#).unwrap()
+    });
+    let re_thai = RE_THAI.get_or_init(|| {
+        Regex::new(r#""(https://s\d+\.hentaithai\.net/thai/[^"]+?\.webp)""#).unwrap()
+    });
 
     let clean_m = re_clean.captures(&html);
     let thai_m = re_thai.captures(&html);
@@ -376,11 +416,13 @@ pub async fn get_doujinth_chapter_images(topic_id: &str) -> Result<ChapterImages
     let mut pages = Vec::new();
 
     // 1. Parse var L = { "clean": "thai", ... }
-    let re_l = Regex::new(r"var\s+L\s*=\s*(\{[\s\S]*?\n\s*\})").unwrap();
-    let re_pair = Regex::new(
-        r#""(https://[^"]+?/clean/[^"]+?\.webp)"\s*:\s*"(https://[^"]+?/thai/[^"]+?\.webp)""#,
-    )
-    .unwrap();
+    let re_l = RE_L_BLOCK.get_or_init(|| Regex::new(r"var\s+L\s*=\s*(\{[\s\S]*?\n\s*\})").unwrap());
+    let re_pair = RE_L_PAIR.get_or_init(|| {
+        Regex::new(
+            r#""(https://[^"]+?/clean/[^"]+?\.webp)"\s*:\s*"(https://[^"]+?/thai/[^"]+?\.webp)""#,
+        )
+        .unwrap()
+    });
 
     if let Some(cap) = re_l.captures(&html) {
         let l_block = cap.get(1).map_or("", |m| m.as_str());

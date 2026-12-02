@@ -1,4 +1,7 @@
-use crate::models::{CatalogResponse, ChapterImage, ChapterImagesResponse, ChapterItem, DetailResponse, MangaItem, RandomResponse};
+use crate::models::{
+    CatalogResponse, ChapterImage, ChapterImagesResponse, ChapterItem, DetailResponse, MangaItem,
+    RandomResponse,
+};
 use rand::seq::SliceRandom;
 use rand::Rng;
 use regex::Regex;
@@ -20,9 +23,14 @@ fn get_client() -> &'static reqwest::Client {
         headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_STR));
         headers.insert(
             ACCEPT,
-            HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+            HeaderValue::from_static(
+                "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+            ),
         );
-        headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("th-TH,th;q=0.9,en-US;q=0.8"));
+        headers.insert(
+            ACCEPT_LANGUAGE,
+            HeaderValue::from_static("th-TH,th;q=0.9,en-US;q=0.8"),
+        );
         headers.insert(REFERER, HeaderValue::from_static(MIKU_REFERER));
 
         reqwest::Client::builder()
@@ -72,7 +80,10 @@ pub async fn fetch_html(
             Ok(text)
         }
         err => {
-            eprintln!("[MikuScraper] Direct fetch failed for {}: {:?}. Trying Jina Relay...", url, err);
+            eprintln!(
+                "[MikuScraper] Direct fetch failed for {}: {:?}. Trying Jina Relay...",
+                url, err
+            );
             let jina_url = format!("https://r.jina.ai/{}", url);
             let jina_client = get_jina_client();
 
@@ -139,7 +150,7 @@ fn parse_miku_grid(html_str: &str, badge_override: Option<&str>) -> Vec<MangaIte
         let slug = href
             .trim_matches('/')
             .split('/')
-            .last()
+            .next_back()
             .unwrap_or("")
             .to_string();
 
@@ -177,7 +188,7 @@ fn parse_miku_grid(html_str: &str, badge_override: Option<&str>) -> Vec<MangaIte
             String::new()
         };
 
-        items.append(&mut vec![MangaItem {
+        items.push(MangaItem {
             id: slug,
             title,
             subtitle: None,
@@ -185,9 +196,13 @@ fn parse_miku_grid(html_str: &str, badge_override: Option<&str>) -> Vec<MangaIte
             thumbnail: thumb,
             thumbnail_overlay: None,
             latest_chapter: badge_override.unwrap_or("ตอนล่าสุด").to_string(),
-            updated_at: if time_text.is_empty() { None } else { Some(time_text) },
+            updated_at: if time_text.is_empty() {
+                None
+            } else {
+                Some(time_text)
+            },
             source: "miku".to_string(),
-        }]);
+        });
     }
 
     items
@@ -216,7 +231,10 @@ pub async fn get_miku_latest(page: i32) -> Result<CatalogResponse, String> {
 pub async fn get_miku_featured(page: i32) -> Result<CatalogResponse, String> {
     let encoded_genre = urlencoding::encode("ภาพสี");
     let url = if page > 1 {
-        format!("https://miku-doujin.com/genre/{}/?page={}", encoded_genre, page)
+        format!(
+            "https://miku-doujin.com/genre/{}/?page={}",
+            encoded_genre, page
+        )
     } else {
         format!("https://miku-doujin.com/genre/{}/", encoded_genre)
     };
@@ -260,7 +278,10 @@ pub async fn get_miku_by_tag(tag: &str, page: i32) -> Result<CatalogResponse, St
 
     let encoded_tag = urlencoding::encode(mapped_tag);
     let url = if page > 1 {
-        format!("https://miku-doujin.com/genre/{}/?page={}", encoded_tag, page)
+        format!(
+            "https://miku-doujin.com/genre/{}/?page={}",
+            encoded_tag, page
+        )
     } else {
         format!("https://miku-doujin.com/genre/{}/", encoded_tag)
     };
@@ -285,8 +306,14 @@ pub async fn get_miku_by_tag(tag: &str, page: i32) -> Result<CatalogResponse, St
 pub async fn search_miku(keyword: &str, page: i32) -> Result<CatalogResponse, String> {
     let url = "https://miku-doujin.com/controller/search/general/";
     let mut headers = HeaderMap::new();
-    headers.insert("X-Requested-With", HeaderValue::from_static("XMLHttpRequest"));
-    headers.insert(REFERER, HeaderValue::from_static("https://miku-doujin.com/search/"));
+    headers.insert(
+        "X-Requested-With",
+        HeaderValue::from_static("XMLHttpRequest"),
+    );
+    headers.insert(
+        REFERER,
+        HeaderValue::from_static("https://miku-doujin.com/search/"),
+    );
 
     let form_data = [("keysearch", keyword)];
     let html = fetch_html(url, Some(&form_data), Some(headers)).await?;
@@ -330,7 +357,9 @@ pub async fn get_miku_detail(slug: &str) -> Result<DetailResponse, String> {
     let mut cover = String::new();
 
     // 1. Explicit uploads/thumbnail image
-    let thumb_sel = Selector::parse("img[src*='uploads/thumbnail'], img[data-src*='uploads/thumbnail']").unwrap();
+    let thumb_sel =
+        Selector::parse("img[src*='uploads/thumbnail'], img[data-src*='uploads/thumbnail']")
+            .unwrap();
     for img in document.select(&thumb_sel) {
         let candidate = img
             .value()
@@ -357,7 +386,10 @@ pub async fn get_miku_detail(slug: &str) -> Result<DetailResponse, String> {
 
     // 3. Fallback to any valid uploads/ cover image inside cover/card containers
     if cover.is_empty() {
-        let fallback_sel = Selector::parse(".inz-cover img, .manga-cover img, img[src*='uploads/'], img[data-src*='uploads/']").unwrap();
+        let fallback_sel = Selector::parse(
+            ".inz-cover img, .manga-cover img, img[src*='uploads/'], img[data-src*='uploads/']",
+        )
+        .unwrap();
         for img in document.select(&fallback_sel) {
             let candidate = img
                 .value()
@@ -379,7 +411,12 @@ pub async fn get_miku_detail(slug: &str) -> Result<DetailResponse, String> {
     )
     .unwrap();
     for badge in document.select(&genre_sel) {
-        let g = badge.text().collect::<Vec<_>>().join(" ").trim().to_string();
+        let g = badge
+            .text()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim()
+            .to_string();
         if !g.is_empty() && !genres.contains(&g) {
             genres.push(g);
         }
@@ -389,7 +426,8 @@ pub async fn get_miku_detail(slug: &str) -> Result<DetailResponse, String> {
     let mut chapters = Vec::new();
     let ep_sel_str = format!("a[href*='/{}/ep-']", slug);
     if let Ok(ep_sel) = Selector::parse(&ep_sel_str) {
-        let re_ep = Regex::new(r"ep-(\d+)").unwrap();
+        static EP_NUM_RE: OnceLock<Regex> = OnceLock::new();
+        let re_ep = EP_NUM_RE.get_or_init(|| Regex::new(r"ep-(\d+)").unwrap());
         let mut seen = HashSet::new();
 
         for a in document.select(&ep_sel) {
@@ -441,6 +479,30 @@ pub async fn get_miku_detail(slug: &str) -> Result<DetailResponse, String> {
     })
 }
 
+fn extract_upload_images(
+    document: &Html,
+    selector_str: &str,
+    seen: &mut HashSet<String>,
+    images: &mut Vec<ChapterImage>,
+) {
+    let sel = Selector::parse(selector_str).unwrap();
+    for img in document.select(&sel) {
+        let src = img
+            .value()
+            .attr("data-src")
+            .or_else(|| img.value().attr("src"))
+            .unwrap_or("")
+            .to_string();
+        if src.contains("uploads/")
+            && !src.contains("thumb")
+            && !is_ad_image(&src)
+            && seen.insert(src.clone())
+        {
+            images.push(ChapterImage::Single(src));
+        }
+    }
+}
+
 pub async fn get_miku_chapter_images(chapter_id: &str) -> Result<ChapterImagesResponse, String> {
     let parts: Vec<&str> = chapter_id.split('_').collect();
     let slug = parts[0];
@@ -455,53 +517,16 @@ pub async fn get_miku_chapter_images(chapter_id: &str) -> Result<ChapterImagesRe
 
     // 1. Primary selector: #manga-content img (main webtoon vertical scroll container)
     // Note: miku-doujin.com has both #manga-content and #v-pills-tabContent containing the exact same images.
-    // Querying .manga-content without specifying the container or deduplicating causes all images to duplicate 2x!
-    let main_sel = Selector::parse("#manga-content img").unwrap();
-    for img in document.select(&main_sel) {
-        let src = img
-            .value()
-            .attr("data-src")
-            .or_else(|| img.value().attr("src"))
-            .unwrap_or("")
-            .to_string();
-        if src.contains("uploads/") && !src.contains("thumb") && !is_ad_image(&src) && !seen.contains(&src) {
-            seen.insert(src.clone());
-            images.push(ChapterImage::Single(src));
-        }
-    }
+    extract_upload_images(&document, "#manga-content img", &mut seen, &mut images);
 
     // 2. Fallback: if #manga-content is missing, search .manga-content img with strict deduplication
     if images.is_empty() {
-        let content_sel = Selector::parse(".manga-content img").unwrap();
-        for img in document.select(&content_sel) {
-            let src = img
-                .value()
-                .attr("data-src")
-                .or_else(|| img.value().attr("src"))
-                .unwrap_or("")
-                .to_string();
-            if src.contains("uploads/") && !src.contains("thumb") && !is_ad_image(&src) && !seen.contains(&src) {
-                seen.insert(src.clone());
-                images.push(ChapterImage::Single(src));
-            }
-        }
+        extract_upload_images(&document, ".manga-content img", &mut seen, &mut images);
     }
 
     // 3. Fallback: all images on page
     if images.is_empty() {
-        let img_sel = Selector::parse("img").unwrap();
-        for img in document.select(&img_sel) {
-            let src = img
-                .value()
-                .attr("data-src")
-                .or_else(|| img.value().attr("src"))
-                .unwrap_or("")
-                .to_string();
-            if src.contains("uploads/") && !src.contains("thumb") && !is_ad_image(&src) && !seen.contains(&src) {
-                seen.insert(src.clone());
-                images.push(ChapterImage::Single(src));
-            }
-        }
+        extract_upload_images(&document, "img", &mut seen, &mut images);
     }
 
     let mut prev_chapter = None;
@@ -527,4 +552,22 @@ pub async fn get_miku_chapter_images(chapter_id: &str) -> Result<ChapterImagesRe
         next_chapter,
         source: "miku".to_string(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_ad_image;
+
+    #[test]
+    fn filters_gambling_ads_and_preserves_real_uploads() {
+        assert!(is_ad_image("https://miku-doujin.com/pic/PGK44.webp"));
+        assert!(is_ad_image(
+            "https://miku-doujin.com/pic/728x200-Juad888.gif"
+        ));
+        assert!(is_ad_image("https://miku-doujin.com/pic/ufaza.webp"));
+        assert!(!is_ad_image(
+            "https://miku-doujin.com/uploads/thumbnail/a2ea35f79c25fefaca10a61f133257cc.webp"
+        ));
+        assert!(!is_ad_image("https://miku-doujin.com/uploads/1796185868-c77a4a6aefc8/8801d8a4d84696d0c0de5ad8e6549e2f.webp"));
+    }
 }
