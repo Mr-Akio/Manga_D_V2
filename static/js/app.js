@@ -627,7 +627,7 @@ function updatePaginationControls(data, page = state.currentPage) {
 }
 
 function getImageUrl(url, source) {
-    if (!url) {
+    if (!url || url.includes('/pic/')) {
         return 'data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" width="300" height="400" viewBox="0 0 300 400"><rect width="300" height="400" fill="%231a1b26"/><text x="50%" y="50%" fill="%23666" text-anchor="middle" font-family="sans-serif" font-size="16">ไม่มีรูปภาพ</text></svg>';
     }
     // Miku CDN images are served over global Cloudflare and load directly & fast

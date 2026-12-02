@@ -93,6 +93,31 @@ pub async fn fetch_html(
     }
 }
 
+fn is_ad_image(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.contains("/pic/")
+        || lower.ends_with(".gif")
+        || lower.contains("728x")
+        || lower.contains("banner")
+        || lower.contains("ads")
+        || lower.contains("lotto")
+        || lower.contains("ufa")
+        || lower.contains("pgk")
+        || lower.contains("sexy")
+        || lower.contains("casino")
+        || lower.contains("slot")
+        || lower.contains("bet")
+        || lower.contains("kingdom")
+        || lower.contains("hydra")
+        || lower.contains("mahagame")
+        || lower.contains("ssgame")
+        || lower.contains("panama")
+        || lower.contains("sa1688")
+        || lower.contains("lockdown")
+        || lower.contains("juad")
+        || lower.contains("logo")
+}
+
 fn parse_miku_grid(html_str: &str, badge_override: Option<&str>) -> Vec<MangaItem> {
     let document = Html::parse_document(html_str);
     let col_sel = Selector::parse(".inz-col").unwrap();
@@ -128,6 +153,11 @@ fn parse_miku_grid(html_str: &str, badge_override: Option<&str>) -> Vec<MangaIte
                 .unwrap_or("")
                 .to_string();
             img_alt = img.value().attr("alt").unwrap_or("").to_string();
+        }
+
+        // Skip any ad/gambling card that sneaks into grid columns
+        if is_ad_image(&thumb) || (!thumb.is_empty() && !thumb.contains("uploads/")) {
+            continue;
         }
 
         let mut title = if let Some(t_el) = col.select(&title_sel).next() {
@@ -295,19 +325,50 @@ pub async fn get_miku_detail(slug: &str) -> Result<DetailResponse, String> {
         }
     }
 
-    // Cover
+    // Cover (strict priority order so gambling banners under /pic/ are never picked!)
     let mut cover = String::new();
-    let thumb_sel = Selector::parse(
-        "img[src*='uploads/thumbnail'], img[data-src*='uploads/thumbnail'], .card-body img",
-    )
-    .unwrap();
-    if let Some(img) = document.select(&thumb_sel).next() {
-        cover = img
+
+    // 1. Explicit uploads/thumbnail image
+    let thumb_sel = Selector::parse("img[src*='uploads/thumbnail'], img[data-src*='uploads/thumbnail']").unwrap();
+    for img in document.select(&thumb_sel) {
+        let candidate = img
             .value()
             .attr("data-src")
             .or_else(|| img.value().attr("src"))
             .unwrap_or("")
-            .to_string();
+            .trim();
+        if candidate.contains("uploads/") && !is_ad_image(candidate) {
+            cover = candidate.to_string();
+            break;
+        }
+    }
+
+    // 2. OpenGraph meta cover (always clean full-res cover on miku-doujin)
+    if cover.is_empty() {
+        let og_sel = Selector::parse("meta[property='og:image']").unwrap();
+        if let Some(meta) = document.select(&og_sel).next() {
+            let candidate = meta.value().attr("content").unwrap_or("").trim();
+            if candidate.contains("uploads/") && !is_ad_image(candidate) {
+                cover = candidate.to_string();
+            }
+        }
+    }
+
+    // 3. Fallback to any valid uploads/ cover image inside cover/card containers
+    if cover.is_empty() {
+        let fallback_sel = Selector::parse(".inz-cover img, .manga-cover img, img[src*='uploads/'], img[data-src*='uploads/']").unwrap();
+        for img in document.select(&fallback_sel) {
+            let candidate = img
+                .value()
+                .attr("data-src")
+                .or_else(|| img.value().attr("src"))
+                .unwrap_or("")
+                .trim();
+            if candidate.contains("uploads/") && !is_ad_image(candidate) {
+                cover = candidate.to_string();
+                break;
+            }
+        }
     }
 
     // Genres
@@ -402,7 +463,7 @@ pub async fn get_miku_chapter_images(chapter_id: &str) -> Result<ChapterImagesRe
             .or_else(|| img.value().attr("src"))
             .unwrap_or("")
             .to_string();
-        if src.contains("uploads/") && !src.contains("thumb") && !seen.contains(&src) {
+        if src.contains("uploads/") && !src.contains("thumb") && !is_ad_image(&src) && !seen.contains(&src) {
             seen.insert(src.clone());
             images.push(ChapterImage::Single(src));
         }
@@ -418,7 +479,7 @@ pub async fn get_miku_chapter_images(chapter_id: &str) -> Result<ChapterImagesRe
                 .or_else(|| img.value().attr("src"))
                 .unwrap_or("")
                 .to_string();
-            if src.contains("uploads/") && !src.contains("thumb") && !seen.contains(&src) {
+            if src.contains("uploads/") && !src.contains("thumb") && !is_ad_image(&src) && !seen.contains(&src) {
                 seen.insert(src.clone());
                 images.push(ChapterImage::Single(src));
             }
@@ -435,7 +496,7 @@ pub async fn get_miku_chapter_images(chapter_id: &str) -> Result<ChapterImagesRe
                 .or_else(|| img.value().attr("src"))
                 .unwrap_or("")
                 .to_string();
-            if src.contains("uploads/") && !src.contains("thumb") && !seen.contains(&src) {
+            if src.contains("uploads/") && !src.contains("thumb") && !is_ad_image(&src) && !seen.contains(&src) {
                 seen.insert(src.clone());
                 images.push(ChapterImage::Single(src));
             }
