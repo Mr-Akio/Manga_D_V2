@@ -312,10 +312,27 @@ async fn doujinth_detail(Path(topic_id): Path<String>) -> Result<Json<models::De
     Ok(Json(res))
 }
 
+fn prewarm_doujinth_chapter(res: &models::ChapterImagesResponse) {
+    let mut urls = Vec::new();
+    for item in res.images.iter().take(4) {
+        match item {
+            models::ChapterImage::Single(u) => urls.push(u.clone()),
+            models::ChapterImage::Dual { src, overlay } => {
+                urls.push(src.clone());
+                if let Some(ov) = overlay {
+                    urls.push(ov.clone());
+                }
+            }
+        }
+    }
+    proxy::spawn_prewarm_images(urls, "doujinth");
+}
+
 async fn doujinth_chapter(Path(topic_id): Path<String>) -> Result<Json<models::ChapterImagesResponse>, StatusCode> {
     let cache_key = format!("doujinth:chapter:{}", topic_id);
     if let Some(cached_str) = cache::get_cached(&cache_key).await {
         if let Ok(res) = serde_json::from_str::<models::ChapterImagesResponse>(&cached_str) {
+            prewarm_doujinth_chapter(&res);
             return Ok(Json(res));
         }
     }
@@ -323,6 +340,8 @@ async fn doujinth_chapter(Path(topic_id): Path<String>) -> Result<Json<models::C
     let res = scraper_doujinth::get_doujinth_chapter_images(&topic_id)
         .await
         .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+
+    prewarm_doujinth_chapter(&res);
 
     if let Ok(json_str) = serde_json::to_string(&res) {
         cache::set_cached(&cache_key, json_str).await;

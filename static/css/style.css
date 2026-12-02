@@ -85,6 +85,18 @@ body {
     font-size: 0 !important;
     vertical-align: top;
 }
+/* Prevent 0px collapse before image downloads so viewport & lookahead loader work accurately */
+.manga-page-wrapper:not(.img-loaded) {
+    min-height: 65vh;
+    background: #10111a;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.manga-page-wrapper.img-loaded .page-placeholder {
+    display: none;
+}
 .manga-page-wrapper > img.manga-page-img {
     display: block !important;
     width: 100% !important;

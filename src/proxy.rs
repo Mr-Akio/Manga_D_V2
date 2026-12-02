@@ -1,15 +1,121 @@
 use axum::{
-    body::Body,
+    body::{Body, Bytes},
     extract::Query,
     http::{header, HeaderMap, HeaderValue, StatusCode},
     response::{IntoResponse, Response},
 };
-use futures_util::TryStreamExt;
 use serde::Deserialize;
-use std::sync::OnceLock;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, OnceLock};
+use std::time::{Duration, Instant};
+use tokio::sync::{Notify, RwLock, Semaphore};
 
 static PROXY_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static IMAGE_CACHE: OnceLock<RwLock<ImageCache>> = OnceLock::new();
+static IN_FLIGHT: OnceLock<tokio::sync::Mutex<HashMap<String, Arc<Notify>>>> = OnceLock::new();
+static PREWARM_SEMAPHORE: OnceLock<Semaphore> = OnceLock::new();
+
+const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024; // 64 MB cap (safe for 512MB Render free tier)
+const TARGET_PRUNE_BYTES: usize = 48 * 1024 * 1024;
+const MAX_SINGLE_IMAGE_BYTES: usize = 4 * 1024 * 1024;
+const IMAGE_CACHE_TTL: Duration = Duration::from_secs(900); // 15 minutes
+
+#[derive(Clone)]
+struct CachedImage {
+    bytes: Bytes,
+    content_type: String,
+    inserted_at: Instant,
+}
+
+struct ImageCache {
+    entries: HashMap<String, CachedImage>,
+    total_bytes: usize,
+}
+
+impl ImageCache {
+    fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+            total_bytes: 0,
+        }
+    }
+
+    fn get(&self, key: &str) -> Option<(String, Bytes)> {
+        if let Some(entry) = self.entries.get(key) {
+            if entry.inserted_at.elapsed() < IMAGE_CACHE_TTL {
+                return Some((entry.content_type.clone(), entry.bytes.clone()));
+            }
+        }
+        None
+    }
+
+    fn insert(&mut self, key: String, content_type: String, bytes: Bytes) {
+        let len = bytes.len();
+        if len > MAX_SINGLE_IMAGE_BYTES || len == 0 {
+            return;
+        }
+
+        if let Some(old) = self.entries.remove(&key) {
+            self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
+        }
+
+        // Prune expired entries first if approaching limit
+        if self.total_bytes + len > MAX_CACHE_BYTES {
+            let mut expired_keys = Vec::new();
+            for (k, v) in &self.entries {
+                if v.inserted_at.elapsed() >= IMAGE_CACHE_TTL {
+                    expired_keys.push(k.clone());
+                }
+            }
+            for k in expired_keys {
+                if let Some(old) = self.entries.remove(&k) {
+                    self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
+                }
+            }
+        }
+
+        // Evict oldest entries until below target threshold
+        if self.total_bytes + len > MAX_CACHE_BYTES {
+            let mut by_age: Vec<(String, Instant)> = self
+                .entries
+                .iter()
+                .map(|(k, v)| (k.clone(), v.inserted_at))
+                .collect();
+            by_age.sort_by_key(|(_, t)| *t);
+
+            for (k, _) in by_age {
+                if self.total_bytes + len <= TARGET_PRUNE_BYTES {
+                    break;
+                }
+                if let Some(old) = self.entries.remove(&k) {
+                    self.total_bytes = self.total_bytes.saturating_sub(old.bytes.len());
+                }
+            }
+        }
+
+        self.total_bytes += len;
+        self.entries.insert(
+            key,
+            CachedImage {
+                bytes,
+                content_type,
+                inserted_at: Instant::now(),
+            },
+        );
+    }
+}
+
+fn get_cache() -> &'static RwLock<ImageCache> {
+    IMAGE_CACHE.get_or_init(|| RwLock::new(ImageCache::new()))
+}
+
+fn get_in_flight() -> &'static tokio::sync::Mutex<HashMap<String, Arc<Notify>>> {
+    IN_FLIGHT.get_or_init(|| tokio::sync::Mutex::new(HashMap::new()))
+}
+
+fn get_prewarm_sem() -> &'static Semaphore {
+    PREWARM_SEMAPHORE.get_or_init(|| Semaphore::new(4))
+}
 
 fn get_client() -> &'static reqwest::Client {
     PROXY_CLIENT.get_or_init(|| {
@@ -30,24 +136,16 @@ pub struct ProxyQuery {
     pub source: Option<String>,
 }
 
-pub async fn proxy_image_handler(Query(params): Query<ProxyQuery>) -> Result<Response, StatusCode> {
-    if params.url.is_empty() {
-        return Err(StatusCode::BAD_REQUEST);
-    }
-
-    let referer = if params
-        .source
-        .as_ref()
+fn build_image_headers(url: &str, source: Option<&str>) -> HeaderMap {
+    let referer = if source
         .map(|s| s.eq_ignore_ascii_case("miku"))
         .unwrap_or(false)
-        || params.url.contains("miku-doujin.com")
+        || url.contains("miku-doujin.com")
     {
         "https://miku-doujin.com/"
     } else {
         "https://doujin-th.com/"
     };
-
-    let client = get_client();
 
     let mut req_headers = HeaderMap::new();
     req_headers.insert(
@@ -83,36 +181,93 @@ pub async fn proxy_image_handler(Query(params): Query<ProxyQuery>) -> Result<Res
         header::HeaderName::from_static("sec-fetch-site"),
         HeaderValue::from_static("cross-site"),
     );
+    req_headers
+}
 
-    // Attempt 1
-    let fetch_result = client.get(&params.url).headers(req_headers.clone()).send().await;
-    let res = match fetch_result {
-        Ok(r) if r.status().is_success() => r,
+async fn fetch_and_cache_image(url: &str, source: Option<&str>) -> Result<(String, Bytes, bool), StatusCode> {
+    // 1. Fast path: check RAM cache
+    {
+        let cache = get_cache().read().await;
+        if let Some((ct, bytes)) = cache.get(url) {
+            return Ok((ct, bytes, true));
+        }
+    }
+
+    // 2. Coalesce identical concurrent upstream fetches (e.g. prewarm + browser request)
+    let notify_opt = {
+        let mut inflight = get_in_flight().lock().await;
+        if let Some(existing_notify) = inflight.get(url) {
+            Some(existing_notify.clone())
+        } else {
+            inflight.insert(url.to_string(), Arc::new(Notify::new()));
+            None
+        }
+    };
+
+    if let Some(notify) = notify_opt {
+        notify.notified().await;
+        let cache = get_cache().read().await;
+        if let Some((ct, bytes)) = cache.get(url) {
+            return Ok((ct, bytes, true));
+        }
+        // If leader failed, fall through and try directly once
+    }
+
+    let client = get_client();
+    let req_headers = build_image_headers(url, source);
+
+    let fetch_res = match client.get(url).headers(req_headers.clone()).send().await {
+        Ok(r) if r.status().is_success() => Ok(r),
         _ => {
-            // Short backoff before retry (handles transient connection reset under burst concurrency)
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            match client.get(&params.url).headers(req_headers).send().await {
-                Ok(r) if r.status().is_success() => r,
-                Ok(r) => return Err(StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND)),
-                Err(_) => return Err(StatusCode::BAD_GATEWAY),
+            tokio::time::sleep(Duration::from_millis(120)).await;
+            match client.get(url).headers(req_headers).send().await {
+                Ok(r) if r.status().is_success() => Ok(r),
+                Ok(r) => Err(StatusCode::from_u16(r.status().as_u16()).unwrap_or(StatusCode::NOT_FOUND)),
+                Err(_) => Err(StatusCode::BAD_GATEWAY),
             }
         }
     };
 
-    build_streaming_response(res).await
+    let result = match fetch_res {
+        Ok(res) => {
+            let content_type = res
+                .headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("image/webp")
+                .to_string();
+
+            match res.bytes().await {
+                Ok(bytes) => {
+                    let mut cache = get_cache().write().await;
+                    cache.insert(url.to_string(), content_type.clone(), bytes.clone());
+                    Ok((content_type, bytes, false))
+                }
+                Err(_) => Err(StatusCode::BAD_GATEWAY),
+            }
+        }
+        Err(status) => Err(status),
+    };
+
+    // Wake any waiters
+    {
+        let mut inflight = get_in_flight().lock().await;
+        if let Some(notify) = inflight.remove(url) {
+            notify.notify_waiters();
+        }
+    }
+
+    result
 }
 
-async fn build_streaming_response(res: reqwest::Response) -> Result<Response, StatusCode> {
-    let content_type = res
-        .headers()
-        .get(header::CONTENT_TYPE)
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or("image/webp")
-        .to_string();
+pub async fn proxy_image_handler(Query(params): Query<ProxyQuery>) -> Result<Response, StatusCode> {
+    if params.url.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
 
-    let stream = res.bytes_stream().map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e));
-    let body = Body::from_stream(stream);
+    let (content_type, bytes, hit) = fetch_and_cache_image(&params.url, params.source.as_deref()).await?;
 
+    let body = Body::from(bytes);
     let mut response = body.into_response();
     let headers = response.headers_mut();
 
@@ -128,6 +283,28 @@ async fn build_streaming_response(res: reqwest::Response) -> Result<Response, St
         header::ACCESS_CONTROL_ALLOW_ORIGIN,
         HeaderValue::from_static("*"),
     );
+    headers.insert(
+        header::HeaderName::from_static("x-image-cache"),
+        HeaderValue::from_static(if hit { "HIT" } else { "MISS" }),
+    );
 
     Ok(response)
+}
+
+/// Spawn background pre-warming tasks for upcoming Doujin-TH pages
+pub fn spawn_prewarm_images(urls: Vec<String>, source: &'static str) {
+    if urls.is_empty() {
+        return;
+    }
+    let mut unique = HashSet::new();
+    for url in urls.into_iter().take(8) {
+        if url.is_empty() || !unique.insert(url.clone()) {
+            continue;
+        }
+        tokio::spawn(async move {
+            if let Ok(_permit) = get_prewarm_sem().acquire().await {
+                let _ = fetch_and_cache_image(&url, Some(source)).await;
+            }
+        });
+    }
 }

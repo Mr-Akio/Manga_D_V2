@@ -19,7 +19,10 @@ const state = {
     lastScrollY: 0,
     isBarsVisible: true,
     readerWidth: '800',
-    currentTag: null
+    currentTag: null,
+    readerSessionId: 0,
+    readerObservers: [],
+    catalogDeferredPage: null
 };
 
 const POPULAR_TAGS = [
@@ -335,17 +338,14 @@ async function handleRouteFromURL(isInitial = true) {
 
     // Direct link to reader chapter (from right click open in new tab or page reload)
     if (mangaParam && chapterParam) {
-        fetchCatalog(pageParam);
-        await openMangaDetail(mangaParam, false);
-        const chIdx = state.chapters.findIndex(c => String(c.id) === String(chapterParam));
-        const targetIdx = chIdx >= 0 ? chIdx : 0;
-        await openChapterByIndex(targetIdx);
+        state.catalogDeferredPage = pageParam;
+        await openDirectChapterFromURL(mangaParam, chapterParam);
         return;
     }
 
     // Direct link to manga detail modal
     if (mangaParam) {
-        fetchCatalog(pageParam);
+        state.catalogDeferredPage = pageParam;
         openMangaDetail(mangaParam);
         return;
     }
@@ -367,20 +367,117 @@ async function handleRouteFromURL(isInitial = true) {
     }
 }
 
-async function reloadCurrentChapter() {
-    if (state.currentChapterIndex !== undefined && state.chapters && state.chapters[state.currentChapterIndex]) {
-        const iconTop = document.getElementById('readerReloadIconTop');
-        const iconBottom = document.getElementById('readerReloadIconBottom');
-        if (iconTop) iconTop.classList.add('fa-spin');
-        if (iconBottom) iconBottom.classList.add('fa-spin');
+async function openDirectChapterFromURL(mangaId, chapterId) {
+    const sessionId = ++state.readerSessionId;
+    clearReaderObservers();
 
-        await openChapterByIndex(state.currentChapterIndex, true);
+    const readerView = document.getElementById('readerView');
+    readerView.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
 
-        setTimeout(() => {
-            if (iconTop) iconTop.classList.remove('fa-spin');
-            if (iconBottom) iconBottom.classList.remove('fa-spin');
-        }, 500);
+    document.getElementById('readerMangaTitle').textContent = 'กำลังโหลดมังงะ...';
+    document.getElementById('readerChapterTitle').textContent = 'กำลังเปิดตอน...';
+    document.getElementById('readerPageCounter').textContent = 'กำลังโหลด...';
+
+    const container = document.getElementById('readerImagesContainer');
+    container.innerHTML = '';
+    document.getElementById('readerLoadingSpinner').classList.remove('hidden');
+    document.getElementById('readerFinishedBanner').classList.add('hidden');
+
+    const bottomBar = document.getElementById('readerBottomBar');
+    if (bottomBar) {
+        bottomBar.classList.remove('reader-bar-hidden-permanent');
+        bottomBar.classList.remove('bottom-bar-hidden');
     }
+    readerView.scrollTo({ top: 0, behavior: 'instant' });
+
+    const src = state.currentSource;
+
+    // Fetch chapter images and manga metadata IN PARALLEL (cuts initial load wait in half!)
+    const chapterPromise = fetch(`/api/${src}/chapter/${encodeURIComponent(chapterId)}`)
+        .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.json();
+        });
+
+    const detailPromise = fetch(`/api/${src}/detail/${encodeURIComponent(mangaId)}`)
+        .then(res => (res.ok ? res.json() : null))
+        .catch(() => null);
+
+    // Apply metadata as soon as detail arrives without blocking images
+    detailPromise.then(detail => {
+        if (!detail || state.readerSessionId !== sessionId) return;
+        state.currentManga = detail;
+        state.chapters = detail.chapters || [];
+        const chIdx = state.chapters.findIndex(c => String(c.id) === String(chapterId));
+        state.currentChapterIndex = chIdx >= 0 ? chIdx : 0;
+        const chObj = state.chapters[state.currentChapterIndex] || { id: chapterId, title: 'ตอนที่ 1' };
+        state.currentChapter = chObj;
+
+        document.getElementById('readerMangaTitle').textContent = detail.title || 'มังงะ';
+        document.getElementById('readerChapterTitle').textContent = chObj.title || `ตอนที่ ${state.currentChapterIndex + 1}`;
+        updateReaderNavButtons();
+
+        state.readChapters.add(chObj.id);
+        state.readChapters.add(detail.id);
+        addToHistory(detail, chObj);
+        saveStoredData();
+    });
+
+    try {
+        const data = await chapterPromise;
+        if (state.readerSessionId !== sessionId) return;
+
+        document.getElementById('readerLoadingSpinner').classList.add('hidden');
+        const images = data.images || [];
+        if (images.length === 0) {
+            container.innerHTML = `
+                <div class="py-16 text-center text-gray-400">
+                    <i class="fa-solid fa-triangle-exclamation text-3xl mb-2 text-amber-400"></i>
+                    <p class="text-sm">ไม่พบรูปภาพในตอนนี้</p>
+                    <button onclick="reloadCurrentChapter()" class="mt-4 px-4 py-2 bg-wt-card hover:bg-wt-hover border border-wt-border rounded-xl text-xs text-white">
+                        <i class="fa-solid fa-rotate-right mr-1"></i> ลองโหลดใหม่อีกครั้ง
+                    </button>
+                </div>
+            `;
+            return;
+        }
+        renderReaderImages(images, sessionId);
+    } catch (err) {
+        if (state.readerSessionId !== sessionId) return;
+        console.error('Direct chapter load failed:', err);
+        document.getElementById('readerLoadingSpinner').classList.add('hidden');
+        container.innerHTML = `
+            <div class="py-16 text-center text-red-400">
+                <i class="fa-solid fa-circle-exclamation text-3xl mb-2"></i>
+                <p class="text-sm font-bold">โหลดภาพไม่สำเร็จ: ${err.message}</p>
+                <button onclick="location.reload()" class="mt-4 px-4 py-2 bg-wt-card hover:bg-wt-hover border border-wt-border rounded-xl text-xs text-white">
+                    <i class="fa-solid fa-rotate-right mr-1"></i> ลองโหลดใหม่อีกครั้ง
+                </button>
+            </div>
+        `;
+    }
+}
+
+async function reloadCurrentChapter() {
+    const iconTop = document.getElementById('readerReloadIconTop');
+    const iconBottom = document.getElementById('readerReloadIconBottom');
+    if (iconTop) iconTop.classList.add('fa-spin');
+    if (iconBottom) iconBottom.classList.add('fa-spin');
+
+    if (state.currentChapterIndex !== undefined && state.chapters && state.chapters[state.currentChapterIndex]) {
+        await openChapterByIndex(state.currentChapterIndex, true);
+    } else {
+        const params = new URLSearchParams(window.location.search);
+        const m = params.get('manga');
+        const c = params.get('chapter');
+        if (m && c) await openDirectChapterFromURL(m, c);
+    }
+
+    setTimeout(() => {
+        if (iconTop) iconTop.classList.remove('fa-spin');
+        if (iconBottom) iconBottom.classList.remove('fa-spin');
+    }, 500);
 }
 
 // =========================================================
@@ -574,6 +671,8 @@ function renderMangaCards(items) {
                              alt="" 
                              aria-hidden="true" 
                              referrerpolicy="no-referrer"
+                             loading="lazy"
+                             decoding="async"
                              class="absolute inset-0 w-full h-full object-cover pointer-events-none transition-transform duration-300 group-hover:scale-105"
                              onerror="if(!this.dataset.retried){ this.dataset.retried='1'; this.src='/api/proxy-image?url=' + encodeURIComponent('${item.thumbnail_overlay}') + '&source=${item.source}'; } else { this.style.display='none'; }">
                     ` : ''}
@@ -805,6 +904,11 @@ function closeDetailModal() {
     const readerView = document.getElementById('readerView');
     if (!readerView || readerView.classList.contains('hidden')) {
         updateURL({});
+        const grid = document.getElementById('mangaGrid');
+        if (grid && grid.children.length === 0) {
+            fetchCatalog(state.catalogDeferredPage || state.currentPage || 1);
+            state.catalogDeferredPage = null;
+        }
     }
 }
 
@@ -814,11 +918,23 @@ function startReadingFirstChapter() {
     }
 }
 
+function clearReaderObservers() {
+    if (Array.isArray(state.readerObservers)) {
+        state.readerObservers.forEach(obs => {
+            try { obs.disconnect(); } catch (_) {}
+        });
+    }
+    state.readerObservers = [];
+}
+
 // =========================================================
 // ZERO-SEAM CONTINUOUS READER ENGINE
 // =========================================================
 async function openChapterByIndex(index, forceReload = false) {
     if (!state.chapters || !state.chapters[index]) return;
+
+    const sessionId = ++state.readerSessionId;
+    clearReaderObservers();
     
     state.currentChapterIndex = index;
     const chapter = state.chapters[index];
@@ -867,11 +983,23 @@ async function openChapterByIndex(index, forceReload = false) {
         saveStoredData();
     }
 
+    const chCacheKey = `chapter:${state.currentSource}:${chapter.id}`;
+    if (!forceReload && clientCache.has(chCacheKey)) {
+        const cached = clientCache.get(chCacheKey);
+        if (Date.now() - cached.time < 300000 && cached.data.images?.length > 0) {
+            document.getElementById('readerLoadingSpinner').classList.add('hidden');
+            renderReaderImages(cached.data.images, sessionId);
+            return;
+        }
+    }
+
     try {
         const url = `/api/${state.currentSource}/chapter/${chapter.id}${forceReload ? `?_t=${Date.now()}` : ''}`;
         const res = await fetch(url);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         const data = await res.json();
+
+        if (state.readerSessionId !== sessionId) return;
         
         document.getElementById('readerLoadingSpinner').classList.add('hidden');
         const images = data.images || [];
@@ -889,9 +1017,11 @@ async function openChapterByIndex(index, forceReload = false) {
             return;
         }
 
-        renderReaderImages(images);
+        clientCache.set(chCacheKey, { time: Date.now(), data });
+        renderReaderImages(images, sessionId);
 
     } catch (err) {
+        if (state.readerSessionId !== sessionId) return;
         console.error('Failed to load chapter images:', err);
         document.getElementById('readerLoadingSpinner').classList.add('hidden');
         container.innerHTML = `
@@ -907,13 +1037,19 @@ async function openChapterByIndex(index, forceReload = false) {
 }
 
 /**
- * Render images applying the 100% Zero-Seam 4-Tier formula
+ * Render images applying the 100% Zero-Seam 4-Tier formula with
+ * Ordered Priority Lookahead Queue (prevents 100+ concurrent image starvation!)
  */
-function renderReaderImages(images) {
+function renderReaderImages(images, sessionId = state.readerSessionId) {
     const container = document.getElementById('readerImagesContainer');
     container.innerHTML = '';
     const totalPages = images.length;
     document.getElementById('readerPageCounter').textContent = `1 / ${totalPages}`;
+
+    const pages = [];
+    const MAX_CONCURRENT = 3;
+    let activeCount = 0;
+    let currentFocusIdx = 0;
 
     images.forEach((item, i) => {
         const baseSrc = typeof item === 'string' ? item : (item.src || item.url);
@@ -922,6 +1058,15 @@ function renderReaderImages(images) {
         const wrapper = document.createElement('div');
         wrapper.className = 'manga-page-wrapper';
         wrapper.dataset.page = i + 1;
+        wrapper.dataset.idx = i;
+
+        const placeholder = document.createElement('div');
+        placeholder.className = 'page-placeholder text-xs text-gray-500 flex flex-col items-center gap-2 py-12 select-none';
+        placeholder.innerHTML = `
+            <i class="fa-solid fa-circle-notch fa-spin text-sky-400 text-lg"></i>
+            <span>กำลังโหลดหน้า ${i + 1} / ${totalPages}</span>
+        `;
+        wrapper.appendChild(placeholder);
 
         const isDirect = (state.currentSource === 'miku' && !baseSrc.includes('hentaithai.net'));
         const initialSrc = isDirect ? baseSrc : `/api/proxy-image?url=${encodeURIComponent(baseSrc)}&source=${state.currentSource}`;
@@ -929,55 +1074,183 @@ function renderReaderImages(images) {
         const img = document.createElement('img');
         img.className = 'manga-page-img';
         img.alt = `หน้า ${i + 1}`;
-        img.loading = (i < 3) ? 'eager' : 'lazy';
-        img.decoding = 'async'; // Non-blocking GPU image decoding
+        img.decoding = 'async';
         img.referrerPolicy = 'no-referrer';
-        img.src = initialSrc;
-
-        // Auto fallback to proxy if direct CDN ever fails
-        img.onerror = () => {
-            if (!img.dataset.retried) {
-                img.dataset.retried = '1';
-                img.src = isDirect 
-                    ? `/api/proxy-image?url=${encodeURIComponent(baseSrc)}&source=${state.currentSource}`
-                    : baseSrc;
-            }
-        };
+        if (i < 3) img.fetchPriority = 'high';
 
         wrapper.appendChild(img);
 
-        // If Thai translation overlay exists (Doujin-TH dual layer)
+        let overlayImg = null;
         if (overlaySrc) {
             const isDirectOverlay = (state.currentSource === 'miku' && !overlaySrc.includes('hentaithai.net'));
             const initialOverlay = isDirectOverlay ? overlaySrc : `/api/proxy-image?url=${encodeURIComponent(overlaySrc)}&source=${state.currentSource}`;
 
-            const overlayImg = document.createElement('img');
+            overlayImg = document.createElement('img');
             overlayImg.className = 'hc-layer';
             overlayImg.alt = '';
             overlayImg.referrerPolicy = 'no-referrer';
-            overlayImg.loading = (i < 3) ? 'eager' : 'lazy';
             overlayImg.decoding = 'async';
-            overlayImg.src = initialOverlay;
-            overlayImg.onerror = () => {
-                if (!overlayImg.dataset.retried) {
-                    overlayImg.dataset.retried = '1';
-                    overlayImg.src = `/api/proxy-image?url=${encodeURIComponent(overlaySrc)}&source=${state.currentSource}`;
-                } else {
-                    overlayImg.style.display = 'none';
-                }
-            };
+            if (i < 3) overlayImg.fetchPriority = 'high';
+            overlayImg.dataset.targetSrc = initialOverlay;
+            overlayImg.dataset.rawSrc = overlaySrc;
+            overlayImg.dataset.isDirect = isDirectOverlay ? '1' : '0';
             wrapper.appendChild(overlayImg);
         }
 
         container.appendChild(wrapper);
+
+        pages.push({
+            idx: i,
+            wrapper,
+            placeholder,
+            img,
+            overlayImg,
+            targetSrc: initialSrc,
+            rawSrc: baseSrc,
+            isDirect,
+            inView: i < 3,
+            status: 'idle' // 'idle' | 'loading' | 'done' | 'error'
+        });
     });
+
+    function pickNextPage() {
+        // 1. Prioritize pages currently near/in viewport (from currentFocusIdx onward first)
+        const inViewForward = pages.find(p => p.status === 'idle' && p.inView && p.idx >= currentFocusIdx);
+        if (inViewForward) return inViewForward;
+
+        const inViewAny = pages.find(p => p.status === 'idle' && p.inView);
+        if (inViewAny) return inViewAny;
+
+        // 2. Otherwise preload sequentially ahead of reading position
+        const forward = pages.find(p => p.status === 'idle' && p.idx >= currentFocusIdx);
+        if (forward) return forward;
+
+        // 3. Finally backfill any earlier skipped pages
+        return pages.find(p => p.status === 'idle') || null;
+    }
+
+    function loadPage(page) {
+        if (state.readerSessionId !== sessionId || page.status !== 'idle') return;
+        page.status = 'loading';
+        activeCount++;
+
+        let settled = false;
+        const finishSlot = (ok) => {
+            if (settled) return;
+            settled = true;
+            activeCount = Math.max(0, activeCount - 1);
+            page.status = ok ? 'done' : 'error';
+            if (ok) {
+                page.wrapper.classList.add('img-loaded');
+            }
+            if (state.readerSessionId === sessionId) {
+                pumpQueue();
+            }
+        };
+
+        page.img.onload = () => {
+            finishSlot(true);
+        };
+
+        page.img.onerror = () => {
+            if (state.readerSessionId !== sessionId) return;
+            const retryCount = parseInt(page.img.dataset.retryCount || '0', 10);
+            if (retryCount < 1) {
+                page.img.dataset.retryCount = '1';
+                setTimeout(() => {
+                    if (state.readerSessionId !== sessionId) return;
+                    if (page.isDirect) {
+                        // Retry direct CDN without bogus proxy (Render datacenter IP gets 403 on Miku)
+                        page.img.src = page.rawSrc;
+                    } else {
+                        page.img.src = `/api/proxy-image?url=${encodeURIComponent(page.rawSrc)}&source=${state.currentSource}&_r=1`;
+                    }
+                }, 400);
+                return;
+            }
+            page.placeholder.innerHTML = `
+                <i class="fa-solid fa-image text-2xl text-amber-400"></i>
+                <span>โหลดหน้า ${page.idx + 1} ไม่สำเร็จ</span>
+                <button type="button" class="mt-1 px-3 py-1 rounded-lg bg-wt-card border border-wt-border text-white hover:bg-wt-hover">
+                    <i class="fa-solid fa-rotate-right mr-1"></i> โหลดใหม่
+                </button>
+            `;
+            const retryBtn = page.placeholder.querySelector('button');
+            if (retryBtn) {
+                retryBtn.onclick = () => {
+                    page.status = 'idle';
+                    page.img.dataset.retryCount = '0';
+                    page.placeholder.innerHTML = `
+                        <i class="fa-solid fa-circle-notch fa-spin text-sky-400 text-lg"></i>
+                        <span>กำลังโหลดหน้า ${page.idx + 1} / ${totalPages}</span>
+                    `;
+                    pumpQueue();
+                };
+            }
+            finishSlot(false);
+        };
+
+        // Start loading base image (and dual overlay layer if present)
+        page.img.src = page.targetSrc;
+
+        if (page.overlayImg) {
+            page.overlayImg.onerror = () => {
+                if (!page.overlayImg.dataset.retried) {
+                    page.overlayImg.dataset.retried = '1';
+                    page.overlayImg.src = `/api/proxy-image?url=${encodeURIComponent(page.overlayImg.dataset.rawSrc)}&source=${state.currentSource}&_r=1`;
+                } else {
+                    page.overlayImg.style.display = 'none';
+                }
+            };
+            page.overlayImg.src = page.overlayImg.dataset.targetSrc;
+        }
+    }
+
+    function pumpQueue() {
+        if (state.readerSessionId !== sessionId) return;
+        while (activeCount < MAX_CONCURRENT) {
+            const next = pickNextPage();
+            if (!next) break;
+            loadPage(next);
+        }
+    }
+
+    // Observe proximity so jumping anywhere prioritizes nearby pages immediately
+    const readerView = document.getElementById('readerView');
+    const prefetchObserver = new IntersectionObserver((entries) => {
+        if (state.readerSessionId !== sessionId) return;
+        let bumped = false;
+        entries.forEach(entry => {
+            const idx = parseInt(entry.target.dataset.idx, 10);
+            if (!Number.isNaN(idx) && pages[idx]) {
+                pages[idx].inView = entry.isIntersecting;
+                if (entry.isIntersecting) {
+                    bumped = true;
+                }
+            }
+        });
+        if (bumped) pumpQueue();
+    }, {
+        root: readerView,
+        rootMargin: '1800px 0px 1800px 0px',
+        threshold: 0
+    });
+
+    pages.forEach(p => prefetchObserver.observe(p.wrapper));
+    state.readerObservers.push(prefetchObserver);
 
     // Show finished banner at the end of the comic
     const finishedBanner = document.getElementById('readerFinishedBanner');
     finishedBanner.classList.remove('hidden');
 
     updateReaderNavButtons();
-    setupIntersectionObserver(totalPages);
+    setupIntersectionObserver(totalPages, (visibleIdx) => {
+        currentFocusIdx = visibleIdx;
+        pumpQueue();
+    });
+
+    // Kick off first 3 pages immediately
+    pumpQueue();
 }
 
 /**
@@ -1002,14 +1275,18 @@ function checkBottomBarVisibility() {
     return false;
 }
 
-function setupIntersectionObserver(totalPages) {
-    const wrappers = document.querySelectorAll('.manga-page-wrapper, .manga-page-img');
+function setupIntersectionObserver(totalPages, onFocusChange = null) {
+    const wrappers = document.querySelectorAll('.manga-page-wrapper');
     const observer = new IntersectionObserver((entries) => {
         entries.forEach(entry => {
             if (entry.isIntersecting) {
                 const pageNum = entry.target.dataset.page;
+                const idx = parseInt(entry.target.dataset.idx, 10);
                 if (pageNum) {
                     document.getElementById('readerPageCounter').textContent = `${pageNum} / ${totalPages}`;
+                }
+                if (onFocusChange && !Number.isNaN(idx)) {
+                    onFocusChange(idx);
                 }
             }
         });
@@ -1020,6 +1297,7 @@ function setupIntersectionObserver(totalPages) {
     });
 
     wrappers.forEach(w => observer.observe(w));
+    state.readerObservers.push(observer);
 
     // IntersectionObserver specifically for finishedBanner to hide bottom bar
     const banner = document.getElementById('readerFinishedBanner');
@@ -1040,6 +1318,7 @@ function setupIntersectionObserver(totalPages) {
             threshold: 0
         });
         bannerObserver.observe(banner);
+        state.readerObservers.push(bannerObserver);
     }
 }
 
@@ -1069,6 +1348,9 @@ function navigateChapter(direction) {
 }
 
 function exitReader() {
+    state.readerSessionId++;
+    clearReaderObservers();
+
     const readerView = document.getElementById('readerView');
     readerView.classList.add('hidden');
     document.body.style.overflow = '';
@@ -1076,8 +1358,13 @@ function exitReader() {
     // Clear URL parameters when exiting reader mode
     updateURL({});
 
-    // Refresh card checkmarks in catalog
-    if (state.currentManga) {
+    // Load deferred catalog if reader was opened directly via URL, or refresh checkmarks
+    const grid = document.getElementById('mangaGrid');
+    if (state.catalogDeferredPage || (grid && grid.children.length === 0)) {
+        const pageToLoad = state.catalogDeferredPage || state.currentPage || 1;
+        state.catalogDeferredPage = null;
+        fetchCatalog(pageToLoad);
+    } else if (state.currentManga) {
         fetchCatalog(state.currentPage);
     }
 }

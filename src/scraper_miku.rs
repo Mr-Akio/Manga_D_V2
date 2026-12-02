@@ -5,26 +5,49 @@ use regex::Regex;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE, REFERER, USER_AGENT};
 use scraper::{Html, Selector};
 use std::collections::HashSet;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 const USER_AGENT_STR: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36";
 const MIKU_REFERER: &str = "https://miku-doujin.com/";
 
-fn build_client() -> reqwest::Client {
-    let mut headers = HeaderMap::new();
-    headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_STR));
-    headers.insert(
-        ACCEPT,
-        HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
-    );
-    headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("th-TH,th;q=0.9,en-US;q=0.8"));
-    headers.insert(REFERER, HeaderValue::from_static(MIKU_REFERER));
+static MIKU_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+static JINA_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
-    reqwest::Client::builder()
-        .default_headers(headers)
-        .timeout(Duration::from_secs(15))
-        .build()
-        .unwrap()
+fn get_client() -> &'static reqwest::Client {
+    MIKU_CLIENT.get_or_init(|| {
+        let mut headers = HeaderMap::new();
+        headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_STR));
+        headers.insert(
+            ACCEPT,
+            HeaderValue::from_static("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+        );
+        headers.insert(ACCEPT_LANGUAGE, HeaderValue::from_static("th-TH,th;q=0.9,en-US;q=0.8"));
+        headers.insert(REFERER, HeaderValue::from_static(MIKU_REFERER));
+
+        reqwest::Client::builder()
+            .default_headers(headers)
+            .timeout(Duration::from_secs(15))
+            .connect_timeout(Duration::from_secs(8))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(16)
+            .tcp_keepalive(Some(Duration::from_secs(60)))
+            .build()
+            .unwrap()
+    })
+}
+
+fn get_jina_client() -> &'static reqwest::Client {
+    JINA_CLIENT.get_or_init(|| {
+        reqwest::Client::builder()
+            .timeout(Duration::from_secs(25))
+            .connect_timeout(Duration::from_secs(8))
+            .pool_idle_timeout(Duration::from_secs(90))
+            .pool_max_idle_per_host(16)
+            .tcp_keepalive(Some(Duration::from_secs(60)))
+            .build()
+            .unwrap()
+    })
 }
 
 pub async fn fetch_html(
@@ -32,7 +55,7 @@ pub async fn fetch_html(
     post_form: Option<&[(&str, &str)]>,
     extra_headers: Option<HeaderMap>,
 ) -> Result<String, String> {
-    let client = build_client();
+    let client = get_client();
     let mut req = if let Some(form) = post_form {
         client.post(url).form(form)
     } else {
@@ -51,10 +74,7 @@ pub async fn fetch_html(
         err => {
             eprintln!("[MikuScraper] Direct fetch failed for {}: {:?}. Trying Jina Relay...", url, err);
             let jina_url = format!("https://r.jina.ai/{}", url);
-            let jina_client = reqwest::Client::builder()
-                .timeout(Duration::from_secs(25))
-                .build()
-                .map_err(|e| e.to_string())?;
+            let jina_client = get_jina_client();
 
             let mut j_headers = HeaderMap::new();
             j_headers.insert(USER_AGENT, HeaderValue::from_static(USER_AGENT_STR));
